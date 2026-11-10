@@ -1,0 +1,102 @@
+# Buchhaltung (Paket havora-books) auf Basis von Haben
+# (github.com/firsttris/haben, AGPL-3.0): Rechnungen mit E-Rechnung
+# (ZUGFeRD/XRechnung), Belege, Bankabgleich, doppelte Buchführung, EÜR,
+# UStVA und DATEV-Export. Rootless im Container havora-books-haben des
+# Dienstnutzers hv-books.
+#
+# NUR HAVORA-TESTING (Thorsten, 2026-11-10): Spike-Modul, wird vorerst nicht
+# released. Das Paket trägt das Feld Havora-Channel: testing
+# (debian/control); freehold-ci publish verweigert damit jedes andere
+# Repository als havora-testing. Kein Eintrag in havora-base bzw. einem
+# anderen Metapaket.
+#
+# Anmeldung nur per SSO (OIDC über Authelia, OIDC_ONLY=true), Rollen aus
+# zwei AD-Gruppen (Inhaber bzw. Lesezugang der Steuerberatung). Datenbank im
+# gemeinsamen PostgreSQL (havora-postgres) über 169.254.1.3 (pasta), weil
+# havora-postgres noch keinen Socket je Modul anbietet (ADR 0037, offen).
+# Haben (Nitro, node-server) kann nicht auf einem Unix-Socket lauschen:
+# Caddy erreicht es über 127.0.0.1:8235 (Ausnahme nach ADR 0037).
+name: books
+package: havora-books
+# Zusatzmodul: havora module enable books
+tier: optional
+user: hv-books
+datasets:
+  # Home: Umgebung, Podman-Speicher (Image ~400 MB), ERiC (falls geladen)
+  - name: books
+  # Belegdateien (GoBD: Aufbewahrungsfrist, gehört ins Backup), abgelegt
+  # unter dem SHA-256 der Datei; einmal geschrieben, oft gelesen
+  - name: books/belege
+    properties: {recordsize: 1M}
+# identity: Authelia (SSO), AD-Gruppen; proxy: books.<domain>; db:
+# PostgreSQL (havora-postgres)
+requires: [host, identity, proxy, db]
+oidc_clients:
+  # Secret oidc_books; Callback von Better Auth (genericOAuth, Anbieter oidc)
+  - id: books
+    name: Buchhaltung
+    redirect_uris: ["https://{{ hostname('books') }}/api/auth/callback/oidc"]
+    scopes: [openid, profile, email, groups]
+    token_endpoint_auth_method: client_secret_basic
+    # Nur Mitglieder der beiden Gruppen; Haben weist zusätzlich ab, wer in
+    # keiner oder in beiden ist
+    allowed_groups: "[config.books.access.owner_group, config.books.access.tax_advisor_group]"
+databases: [books]
+secrets:
+  # Sitzungen (BETTER_AUTH_SECRET, mindestens 32 Zeichen)
+  - {name: books_auth_secret, type: token, rotate: restart}
+  # HABEN_ENCRYPTION_KEY: 32 Byte (token = base64url ohne Auffüllung, Bun
+  # liest das als base64). Verschlüsselt ELSTER-Zertifikat, PIN, Mail- und
+  # Bankzugänge (AES-256-GCM). Nie rotieren: Die Daten wären verloren
+  - {name: books_encryption_key, type: token, rotate: never}
+healthchecks: [havora-books-haben]
+status_checks:
+  - run: bin/status
+# Erreichbarkeit (ADR 0042, havora-core >= 0.109.0): Standard intern
+exposure:
+  - id: web
+    class: optional
+    default: internal
+    hostnames: [books]
+    needs: [identity.sso]
+    label: {de: Buchhaltung im Browser, en: Accounting in the browser}
+    reason:
+      de: Belege und Rechnungen von unterwegs bzw. Zugang für die Steuerberatung ohne VPN
+      en: Receipts and invoices on the road, tax advisor access without VPN
+    if_internal:
+      de: Buchhaltung nur im Büro bzw. über VPN; die Steuerberatung braucht einen VPN-Zugang.
+      en: Accounting only in the office or via VPN; the tax advisor needs VPN access.
+notices:
+  - when: "true"
+    level: info
+    path: books
+    message: >-
+      Buchhaltung (Haben) ist ein Testmodul (nur havora-testing, Beta,
+      Datenmodell noch nicht stabil). Keine echten Buchhaltungsdaten
+      verwenden; nichts an ELSTER senden. Die AD-Gruppen aus books.access
+      müssen angelegt sein (samba-tool group add …)
+portal:
+  - id: buchhaltung
+    title: {de: Buchhaltung, en: Accounting}
+    description:
+      de: Rechnungen, Belege, Bank und Steuern (Haben, Testmodul)
+      en: Invoices, receipts, bank and taxes (Haben, test module)
+    host: books
+    icon: link
+    order: 60
+files:
+  # Einstellungen und Secrets (Datenbank, SSO, Schlüssel) als Umgebung;
+  # Podman liest sie nur beim Start
+  - template: haben.env.j2
+    dest: "{{ home }}/haben.env"
+    mode: "0600"
+    owner: hv-books
+    reload: [havora-books-haben.service]
+    restart: true
+  # Adresse bei havora-proxy
+  - template: proxy.caddy.j2
+    dest: /etc/havora/proxy.d/books.caddy
+    check: [/usr/sbin/havora-proxy, check]
+    reload: [havora-proxy-reload.service]
+quadlets:
+  - file: havora-books-haben.container

@@ -1,0 +1,11 @@
+havora-books (0.1.0) unstable; urgency=medium
+
+  * Erste Fassung: Modul books (Buchhaltung auf Basis von Haben 0.6) als
+    Testmodul nur für havora-testing (Paketfeld Havora-Channel: testing).
+    Quadlet havora-books-haben (rootless, read-only, Healthcheck,
+    Notify=healthy, HealthOnFailure=kill, MemoryHigh/Max), Datenbank im
+    gemeinsamen PostgreSQL, Anmeldung nur per SSO (Authelia, Gruppen für
+    Inhaber und Steuerberatung), Caddy-Block mit exposure books.web
+    (ADR 0042, Standard intern), Statusprüfung.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Tue, 10 Nov 2026 12:00:00 +0100

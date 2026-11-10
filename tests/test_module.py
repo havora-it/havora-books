@@ -1,0 +1,194 @@
+"""Modul books: Vertrag, Schema, Templates, Quadlet und Status.
+
+Rendert wie havora-core (Jinja2, StrictUndefined, Globals hostname, secret,
+database, visibility), aber mit Stubs statt des Pakets. Den Modulvertrag
+gegen das echte havora-core prüft die CI mit havora module lint.
+"""
+import configparser
+import copy
+import json
+import os
+import socketserver
+import subprocess
+import threading
+import urllib.parse
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+
+import jinja2
+import jsonschema
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+MODULE = ROOT / "module"
+META = yaml.safe_load((MODULE / "module.yaml").read_text())
+SCHEMA = json.loads((MODULE / "schema.json").read_text())
+
+
+def defaults(schema, value=None):
+    value = {} if value is None else copy.deepcopy(value)
+    for key, sub in schema.get("properties", {}).items():
+        if key not in value and "default" in sub:
+            value[key] = copy.deepcopy(sub["default"])
+        if isinstance(value.get(key), dict) and "properties" in sub:
+            value[key] = defaults(sub, value[key])
+    return value
+
+
+def config(books=None):
+    return {
+        "customer": {"id": "muster", "name": "Muster", "timezone": "Europe/Berlin"},
+        "domain": {"primary": "muster.de", "hostnames": {}},
+        "books": defaults(SCHEMA["properties"]["books"], books or {}),
+    }
+
+
+def render(path, cfg, visibility="internal"):
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
+    env.globals.update(
+        config=cfg,
+        hostname=lambda label: f"{label}.{cfg['domain']['primary']}",
+        secret=lambda name: f"secret-{name}",
+        database=lambda: {"name": "books", "user": "books", "port": 5432, "password": "Pw0rd123"},
+        visibility=lambda label: visibility,
+        home="/srv/hv/books",
+    )
+    return env.from_string(path.read_text()).render()
+
+
+def env_file(text):
+    out = {}
+    for raw in text.splitlines():
+        if raw and not raw.startswith("#"):
+            key, _, value = raw.partition("=")
+            out[key] = value
+    return out
+
+
+def test_schema_defaults_valid():
+    jsonschema.Draft202012Validator.check_schema(SCHEMA)
+    cfg = config()
+    jsonschema.validate({"books": cfg["books"]}, SCHEMA)
+    assert cfg["books"]["access"] == {"owner_group": "havora-books-owners",
+                                      "tax_advisor_group": "havora-books-taxadvisors"}
+
+
+def test_module_contract():
+    assert META["name"] == "books" and META["package"] == "havora-books"
+    assert META["tier"] == "optional"
+    assert META["user"] == "hv-books"
+    assert {"db", "identity", "proxy"} <= set(META["requires"])
+    assert META["databases"] == ["books"]
+    # Namen nur unter exposure (ADR 0042)
+    assert "hostnames" not in META and "internal_hostnames" not in META
+    (web,) = META["exposure"]
+    assert web["class"] == "optional" and web["default"] == "internal"
+    assert web["hostnames"] == ["books"] and web["needs"] == ["identity.sso"]
+    for key in ("label", "reason", "if_internal"):
+        assert web[key]["de"]
+    # Der Schlüssel der Daten darf nie rotiert werden
+    rotate = {s["name"]: s.get("rotate") for s in META["secrets"]}
+    assert rotate["books_encryption_key"] == "never"
+
+
+def test_env_sso_only_and_database():
+    env = env_file(render(MODULE / "templates/haben.env.j2", config()))
+    assert env["OIDC_ONLY"] == "true"
+    assert env["OIDC_ISSUER"] == "https://sso.muster.de"
+    assert env["OIDC_CLIENT_ID"] == "books"
+    assert env["OIDC_CLIENT_SECRET"] == "secret-oidc_books"
+    assert env["OIDC_GROUP_INHABER"] == "havora-books-owners"
+    assert env["OIDC_GROUP_STEUERBERATUNG"] == "havora-books-taxadvisors"
+    assert env["BETTER_AUTH_URL"] == "https://books.muster.de"
+    url = urllib.parse.urlsplit(env["DATABASE_URL"])
+    assert (url.hostname, url.port, url.username, url.path) == ("169.254.1.3", 5432, "books", "/books")
+    assert env["HABEN_ENCRYPTION_KEY"] == "secret-books_encryption_key"
+    # Leere Werte lehnt Haben teils ab (z. B. ELSTER_HERSTELLER_ID); nichts zu ELSTER, KI, Bank
+    assert all(v for v in env.values())
+    for key in ("ELSTER_HERSTELLER_ID", "ERIC_HOME", "ERIC_AUTO_INSTALL", "ANTHROPIC_API_KEY",
+                "EXTRACTION_BASE_URL", "ENABLE_BANKING_APP_ID"):
+        assert key not in env
+    assert "HABEN_SCHEDULER" not in env
+    env = env_file(render(MODULE / "templates/haben.env.j2", config({"scheduler": False})))
+    assert env["HABEN_SCHEDULER"] == "off"
+
+
+def test_env_rejects_newline_in_group():
+    with pytest.raises(jinja2.UndefinedError):
+        render(MODULE / "templates/haben.env.j2", config({"access": {"owner_group": "a\nOIDC_ONLY=false"}}))
+
+
+@pytest.mark.parametrize("visibility", ["internal", "public"])
+def test_caddy_follows_exposure(visibility):
+    text = render(MODULE / "templates/proxy.caddy.j2", config(), visibility)
+    assert "books.muster.de {" in text
+    assert f"import havora-{visibility}" in text
+    assert "reverse_proxy 127.0.0.1:8235" in text
+
+
+def test_quadlet_rules():
+    text = render(MODULE / "quadlet/havora-books-haben.container", config())
+    q = configparser.ConfigParser(strict=False, interpolation=None)
+    q.optionxform = str
+    q.read_string(text)
+    c, s = q["Container"], q["Service"]
+    assert c["Image"] == "registry.havora-it.de/havora-books/haben:0.6"
+    assert c["PublishPort"].startswith("127.0.0.1:8235:")
+    assert c["Notify"] == "healthy" and c["HealthOnFailure"] == "kill"
+    assert c["HealthCmd"] and c["ReadOnly"] == "true" and c["DropCapability"] == "all"
+    assert c["AutoUpdate"] == "registry"
+    assert s["Restart"] == "on-failure" and s["RestartSec"] == "10s"
+    assert s["MemoryHigh"] and s["MemoryMax"]
+    assert META["healthchecks"] == ["havora-books-haben"]
+
+
+class _Login(BaseHTTPRequestHandler):
+    code = 200
+
+    def do_GET(self):
+        self.send_response(self.code)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def server():
+    srv = socketserver.TCPServer(("127.0.0.1", 0), _Login)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+
+
+def status(tmp_path, url, unit="active", sso="true"):
+    (tmp_path / "haben.env").write_text(f"OIDC_ONLY={sso}\n")
+    env = dict(os.environ, HAVORA_HOME=str(tmp_path), HAVORA_BOOKS_URL=url, HAVORA_BOOKS_UNIT_STATE=unit)
+    done = subprocess.run([str(MODULE / "bin/status")], env=env, capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip()
+
+
+def test_status_ok(tmp_path, server):
+    out = status(tmp_path, f"http://127.0.0.1:{server.server_address[1]}")
+    assert out.startswith('0 "Buchhaltung" - ') and "Testmodul" in out
+
+
+def test_status_not_active(tmp_path, server):
+    assert status(tmp_path, f"http://127.0.0.1:{server.server_address[1]}", unit="failed").startswith("2 ")
+
+
+def test_status_without_sso(tmp_path, server):
+    assert status(tmp_path, f"http://127.0.0.1:{server.server_address[1]}", sso="false").startswith("2 ")
+
+
+def test_status_unreachable(tmp_path):
+    assert status(tmp_path, "http://127.0.0.1:9").startswith("2 ")
+
+
+def test_testing_only_marker():
+    control = (ROOT / "debian/control").read_text()
+    assert "\nXB-Havora-Channel: testing\n" in control

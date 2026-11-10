@@ -1,0 +1,29 @@
+Source: havora-books
+Section: admin
+Priority: optional
+Maintainer: Thorsten Spille <thorsten.spille@gmail.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.2
+Homepage: https://code.bashclub.org/freehold-office/havora-books
+Vcs-Git: https://code.bashclub.org/freehold-office/havora-books.git
+Vcs-Browser: https://code.bashclub.org/freehold-office/havora-books
+Rules-Requires-Root: no
+
+Package: havora-books
+Architecture: all
+# exposure (ADR 0042) kennt havora-core erst ab 0.109.0
+Depends: havora-core (>= 0.109.0), havora-host (>= 0.5.0), havora-postgres (>= 0.4.0),
+ podman, python3, ${misc:Depends}
+# Nur havora-testing: freehold-ci publish (check.sh) veröffentlicht ein
+# Paket mit diesem Feld in kein anderes Repository; eine spätere Freigabe
+# nach stable muss es ebenso auslassen
+XB-Havora-Channel: testing
+Description: Havora Workspace – Buchhaltung (Haben, Testmodul)
+ Buchhaltung auf Basis von Haben: Rechnungen mit E-Rechnung (ZUGFeRD,
+ XRechnung), Belege, Bankabgleich, doppelte Buchführung, EÜR, UStVA und
+ DATEV-Export. Rootless im Container des Dienstnutzers hv-books unter
+ books.<domain>.
+ .
+ Testmodul, nur in havora-testing: Haben ist Beta, das Datenmodell ist
+ nicht stabil, die Steuerlogik ist nicht unabhängig geprüft. Keine echten
+ Buchhaltungsdaten verwenden.

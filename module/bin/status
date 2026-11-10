@@ -1,0 +1,83 @@
+#!/usr/bin/python3 -I
+"""Dienst „Buchhaltung“ für havora status (module.yaml: status_checks).
+
+Eine Zeile im Format des Checkmk-Local-Checks ohne Präfix:
+<zustand> "<name>" <metriken> <text>. Nur lesend.
+
+Geprüft: Container aktiv (systemd des Dienstnutzers hv-books), die
+Anmeldeseite antwortet über 127.0.0.1:8235 und Haben läuft im SSO-Modus
+(OIDC_ONLY=true in haben.env). Hinweis „Testmodul“ immer im Text.
+
+Umgebung für Tests: HAVORA_HOME (Standard /srv/hv/books),
+HAVORA_BOOKS_URL (Standard http://127.0.0.1:8235), HAVORA_BOOKS_UNIT_STATE
+(ersetzt die Abfrage bei systemd).
+"""
+import os
+import subprocess
+import urllib.error
+import urllib.request
+
+OK, WARN, CRIT = 0, 1, 2
+HOME = os.environ.get("HAVORA_HOME") or "/srv/hv/books"
+URL = os.environ.get("HAVORA_BOOKS_URL") or "http://127.0.0.1:8235"
+UNIT = "havora-books-haben.service"
+USER = "hv-books"
+NAME = "Buchhaltung"
+
+
+def line(state, text):
+    # Zeilenumbrüche würden weitere Dienste vortäuschen
+    print(f'{state} "{NAME}" - {" ".join(str(text).split())}')
+
+
+def unit_state():
+    forced = os.environ.get("HAVORA_BOOKS_UNIT_STATE")
+    if forced:
+        return forced
+    try:
+        done = subprocess.run(["systemctl", "--user", "-M", f"{USER}@", "show", "-P", "ActiveState", UNIT],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"unbekannt ({e})"
+    return done.stdout.strip() or f"unbekannt ({' '.join(done.stderr.split())[:80]})"
+
+
+def sso_only():
+    """OIDC_ONLY aus haben.env (0600 hv-books; root bzw. Checkmk liest sie)."""
+    try:
+        with open(os.path.join(HOME, "haben.env"), encoding="utf-8") as f:
+            for raw in f:
+                if raw.startswith("OIDC_ONLY="):
+                    return raw.split("=", 1)[1].strip() == "true"
+    except OSError:
+        return None
+    return False
+
+
+def main():
+    state = unit_state()
+    if state != "active":
+        line(CRIT, f"Container {UNIT} nicht aktiv ({state}); Testmodul")
+        return
+    try:
+        with urllib.request.urlopen(URL + "/login", timeout=10) as r:
+            code = r.status
+    except urllib.error.HTTPError as e:
+        code = e.code
+    except (OSError, ValueError) as e:
+        line(CRIT, f"Anmeldeseite nicht erreichbar ({e}); Testmodul")
+        return
+    if code != 200:
+        line(CRIT, f"Anmeldeseite antwortet mit HTTP {code}; Testmodul")
+        return
+    sso = sso_only()
+    if sso is None:
+        line(WARN, f"läuft, {HOME}/haben.env nicht lesbar; Testmodul")
+    elif not sso:
+        line(CRIT, "läuft ohne SSO (OIDC_ONLY nicht true); Testmodul")
+    else:
+        line(OK, "läuft, Anmeldung nur per SSO; Testmodul (nur havora-testing, keine echten Daten)")
+
+
+if __name__ == "__main__":
+    main()
