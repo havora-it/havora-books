@@ -1,0 +1,9 @@
+# Von havora verwaltet (Modul books) – nicht von Hand ändern.
+# Buchhaltung (Haben); Anmeldung nur über Authelia. Standard intern
+# (exposure books.web, ADR 0042), öffentlich mit
+# havora exposure set books.web public. Haben lauscht nur auf
+# 127.0.0.1:8235 (kann keinen Unix-Socket, Ausnahme nach ADR 0037).
+{{ hostname('books') }} {
+	import havora-{{ visibility('books') }}
+	reverse_proxy 127.0.0.1:8235
+}

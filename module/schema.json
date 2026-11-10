@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "books_ad_group": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[^\"\\[\\]:;|=+*?<>/\\\\,#\\t\\n\\r]+$",
+      "description": "Name einer AD-Gruppe (sAMAccountName)"
+    }
+  },
+  "properties": {
+    "books": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "description": "Buchhaltung havora-books auf Basis von Haben unter books.<domain.primary> (übersteuerbar mit domain.hostnames.books). TESTMODUL, nur havora-testing: Beta, keine echten Daten. Anmeldung nur per SSO über Authelia; die Rolle kommt aus genau einer der beiden AD-Gruppen.",
+      "properties": {
+        "access": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "properties": {
+            "owner_group": {
+              "allOf": [{"$ref": "#/$defs/books_ad_group"}],
+              "default": "havora-books-owners",
+              "description": "Mitglieder sind Inhaber in Haben (alle Rechte: buchen, festschreiben, Einstellungen, API-Tokens). Die erste Anmeldung eines Mitglieds richtet Haben ein"
+            },
+            "tax_advisor_group": {
+              "allOf": [{"$ref": "#/$defs/books_ad_group"}],
+              "default": "havora-books-taxadvisors",
+              "description": "Lesezugang der Steuerberatung (Auswertungen, DATEV-Export). Wer in beiden Gruppen ist, wird abgewiesen"
+            }
+          }
+        },
+        "scheduler": {
+          "type": "boolean",
+          "default": true,
+          "description": "Stündliche Hintergrundjobs von Haben (wiederkehrende Rechnungen, Dauerbelege, Umrechnungskurse vom BMF, Basiszinssatz der Bundesbank, Fristen-Mails). false setzt HABEN_SCHEDULER=off"
+        }
+      }
+    }
+  }
+}

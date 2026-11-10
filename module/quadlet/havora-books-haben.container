@@ -1,0 +1,64 @@
+# Buchhaltung auf Basis von Haben (Bun, Nitro). Beim Start wendet der
+# Container die Migrationen auf die Datenbank books im gemeinsamen
+# PostgreSQL an (havora-postgres, über 169.254.1.3) und lauscht dann auf
+# Port 3000, auf dem Host nur 127.0.0.1:8235 für havora-proxy. Ein
+# Unix-Socket geht nicht (Nitro node-server kennt keinen), Ausnahme nach
+# ADR 0037. Einstellungen und Secrets in %h/haben.env (0600, von havora
+# apply gerendert).
+[Unit]
+Description=Havora: Buchhaltung (Haben, Testmodul)
+After=network-online.target
+# Nur mit eingehängtem Dataset books/belege
+ConditionPathIsMountPoint=%h/belege
+
+[Container]
+Image=registry.havora-it.de/havora-books/haben:0.6
+ContainerName=havora-books-haben
+# PostgreSQL und Authelia (SSO) erreicht der Container über 127.0.0.1 des
+# Hosts: 169.254.1.3 (pasta), dort leitet nftables 443 auf Caddy um
+Network=pasta:--map-host-loopback,169.254.1.3
+AddHost={{ hostname('sso') }}:169.254.1.3
+PublishPort=127.0.0.1:8235:3000/tcp
+# Haben läuft im Container als root, also als hv-books (rootless): Belege
+# gehören hv-books. Das Image wechselte sonst auf bun (UID 1000, ein subuid)
+User=0:0
+# Belegdateien (unter dem SHA-256 der Datei, GoBD)
+Volume=%h/belege:/var/lib/haben/belege
+# ERiC (nur wenn von Hand geladen, Testmodul: nicht) und sein Protokoll
+Volume=%h/eric:/var/lib/haben/eric
+Volume=%h/eric-log:/var/lib/haben/eric-log
+# Zertifikate des Hosts (ca-certificates aus Debian, eigene Wurzeln unter
+# /usr/local/share/ca-certificates) für Authelia
+Volume=/etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
+EnvironmentFile=%h/haben.env
+# Lokal geprüft (0.6.5): läuft read-only, ohne Capabilities, als root des
+# Containers
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=all
+LogDriver=journald
+LogOpt=tag=haben
+# Ohne curl im Image: Bun hat fetch eingebaut (wie HEALTHCHECK des Images)
+HealthCmd=bun -e "fetch('http://127.0.0.1:3000/login').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+HealthInterval=30s
+HealthTimeout=10s
+# Erster Start: Image und 190 Migrationen (lokal ~10 s)
+HealthStartPeriod=180s
+HealthRetries=3
+Notify=healthy
+HealthOnFailure=kill
+StopTimeout=30
+AutoUpdate=registry
+
+[Service]
+ExecStartPre=mkdir -p %h/eric %h/eric-log
+Restart=on-failure
+RestartSec=10s
+TimeoutStartSec=600
+# Gemessen lokal (0.6.5): ~170–200 MB im Leerlauf; PDF-Erzeugung (Typst)
+# und Importe brauchen mehr
+MemoryHigh=640M
+MemoryMax=768M
+
+[Install]
+WantedBy=default.target
