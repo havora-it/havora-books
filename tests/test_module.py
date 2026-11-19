@@ -153,6 +153,8 @@ def test_quadlet_rules():
     assert c["PublishPort"].startswith("127.0.0.1:8235:")
     assert c["Notify"] == "healthy" and c["HealthOnFailure"] == "kill"
     assert c["HealthCmd"] and c["ReadOnly"] == "true" and c["DropCapability"] == "all"
+    # Quadlet (Podman 5.4.2) verliert ein abschließendes " im Wert (0.1.1)
+    assert not c["HealthCmd"].endswith('"')
     assert c["AutoUpdate"] == "registry"
     assert s["Restart"] == "on-failure" and s["RestartSec"] == "10s"
     assert s["MemoryHigh"] and s["MemoryMax"]
