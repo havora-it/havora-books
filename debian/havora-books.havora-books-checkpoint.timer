@@ -3,6 +3,9 @@ Description=Havora Workspace: Prüfwert der Buchhaltung stündlich
 Documentation=https://code.bashclub.org/freehold-office/havora-books
 
 [Timer]
+# Erster Lauf kurz nach dem Einschalten (havora apply), damit der Status
+# nicht bis zur nächsten vollen Stunde „noch kein Lauf“ meldet
+OnActiveSec=2min
 OnBootSec=10min
 OnCalendar=hourly
 RandomizedDelaySec=10min

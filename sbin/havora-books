@@ -299,7 +299,11 @@ def dump(cfg, creds, state):
 
 
 def run_checkpoint():
-    cfg = load_config()
+    try:
+        cfg = load_config()
+    except (OSError, ValueError) as e:
+        print(f"FEHLER: {CONFIG} nicht lesbar ({e}); Modul books eingerichtet (havora apply)?", file=sys.stderr)
+        return 1
     state = load_state()
     state["last_run"] = iso(now())
     errors = {}

@@ -108,3 +108,9 @@ def test_verify(world):
     assert done.returncode == 2 and done.stdout.startswith("BESCHÄDIGT")
     assert cli(world, "checkpoint", "verify", "Unsinn").returncode == 2
     assert cli(world, "falsch").returncode == 64
+
+
+def test_missing_config(world):
+    (world / "books.json").unlink()
+    done = cli(world, "checkpoint", "run")
+    assert done.returncode == 1 and "nicht lesbar" in done.stderr
