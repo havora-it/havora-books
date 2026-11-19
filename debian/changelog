@@ -1,3 +1,12 @@
+havora-books (0.1.1) unstable; urgency=medium
+
+  * Healthcheck: Wert von HealthCmd endet nicht mehr mit ". Quadlet
+    (Podman 5.4.2) verlor das abschließende Anführungszeichen, jeder
+    Healthcheck scheiterte mit „Unterminated quoted string“ und
+    havora module enable books brach ab (Testserver Thorsten, 2026-11-19).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Thu, 19 Nov 2026 21:53:52 +0100
+
 havora-books (0.1.0) unstable; urgency=medium
 
   * Erste Fassung: Modul books (Buchhaltung auf Basis von Haben 0.6) als
