@@ -1,3 +1,22 @@
+havora-books (0.2.0) unstable; urgency=medium
+
+  * Getrennte Datenbankrollen (Entscheidung Thorsten 2026-11-19): Haben
+    läuft als books_runtime ohne Eigentum (DATABASE_URL), books nur für die
+    Migrationen (MIGRATION_DATABASE_URL). Bestehende Installationen stellt
+    havora apply um (neues Secret, Rolle, Neustart; Haben vergibt die
+    Rechte selbst). Image-Linie 0.11 (Rollentrennung ab Haben 0.10).
+  * Prüfwert der Hash-Kette außer Haus: Timer havora-books-checkpoint
+    (stündlich) liest den Kopf, prüft früher aufgezeichnete Werte gegen die
+    Kette und gibt neue an Monitoring (Dienst „Buchhaltung Prüfwert“),
+    Replikat (books/archiv/pruefwert.log) und Mail (books.checkpoint).
+    havora books checkpoint verify|show|ack.
+  * Dataset books/archiv mit täglichem Dump der Datenbank; Antwortdatei
+    books.retention.replica_years (Aufbewahrung auf dem zsync-Ziel, nur
+    Hinweis, vom Server aus nicht prüfbar).
+  * HABEN_UPDATE_CHECK=off (keine Abfrage bei api.github.com).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Thu, 19 Nov 2026 12:00:00 +0100
+
 havora-books (0.1.0) unstable; urgency=medium
 
   * Erste Fassung: Modul books (Buchhaltung auf Basis von Haben 0.6) als

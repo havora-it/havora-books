@@ -8,10 +8,22 @@ Geprüft: Container aktiv (systemd des Dienstnutzers hv-books), die
 Anmeldeseite antwortet über 127.0.0.1:8235 und Haben läuft im SSO-Modus
 (OIDC_ONLY=true in haben.env). Hinweis „Testmodul“ immer im Text.
 
+Zweite Zeile „Buchhaltung Prüfwert“ (ab 0.2.0): Stand des Timers
+havora-books-checkpoint aus /var/lib/havora-books/checkpoint.json, ohne
+Datenbankzugriff. CRIT bei einer Abweichung früher aufgezeichneter
+Prüfwerte von der Kette (bis havora books checkpoint ack) und wenn der
+letzte erfolgreiche Lauf älter als 26 h ist; WARN ab 3 h, bei Fehlern
+eines Ziels (Mail, Replikat, Dump) und vor dem ersten Lauf. Mit
+books.checkpoint.monitoring steht der Wert im Text (Checkmk hält so den
+Verlauf); Metriken seq und age_hours.
+
 Umgebung für Tests: HAVORA_HOME (Standard /srv/hv/books),
 HAVORA_BOOKS_URL (Standard http://127.0.0.1:8235), HAVORA_BOOKS_UNIT_STATE
-(ersetzt die Abfrage bei systemd).
+(ersetzt die Abfrage bei systemd), HAVORA_BOOKS_STATE (Standard
+/var/lib/havora-books), HAVORA_BOOKS_CONFIG (Standard /etc/havora/books.json).
 """
+import datetime
+import json
 import os
 import subprocess
 import urllib.error
@@ -23,11 +35,67 @@ URL = os.environ.get("HAVORA_BOOKS_URL") or "http://127.0.0.1:8235"
 UNIT = "havora-books-haben.service"
 USER = "hv-books"
 NAME = "Buchhaltung"
+CHECKPOINT = "Buchhaltung Prüfwert"
+STATE_DIR = os.environ.get("HAVORA_BOOKS_STATE") or "/var/lib/havora-books"
+CONFIG = os.environ.get("HAVORA_BOOKS_CONFIG") or "/etc/havora/books.json"
+WARN_HOURS, CRIT_HOURS = 3, 26
+TARGETS = {"mail": "Mail", "replication": "Replikat", "dump": "Dump der Datenbank", "run": "Lauf"}
 
 
-def line(state, text):
+def line(state, text, name=NAME, metrics="-"):
     # Zeilenumbrüche würden weitere Dienste vortäuschen
-    print(f'{state} "{NAME}" - {" ".join(str(text).split())}')
+    print(f'{state} "{name}" {metrics} {" ".join(str(text).split())}')
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def checkpoint(now=None):
+    """Zeile „Buchhaltung Prüfwert“ aus dem Zustand von havora-books checkpoint run."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    cfg = read_json(CONFIG) or {}
+    state = read_json(os.path.join(STATE_DIR, "checkpoint.json"))
+    if not state or not state.get("last_ok"):
+        error = ((state or {}).get("errors") or {}).get("run")
+        line(WARN, f"noch kein erfolgreicher Lauf von havora-books-checkpoint{f': {error}' if error else ''}",
+             CHECKPOINT)
+        return
+    age = (now - datetime.datetime.fromisoformat(state["last_ok"].replace("Z", "+00:00"))).total_seconds() / 3600
+    head = state.get("head")
+    metrics = f"seq={head['seq'] if head else 0}|age_hours={age:.1f}"
+    findings = state.get("findings") or []
+    if findings:
+        line(CRIT, f"ABWEICHUNG der Hash-Kette: {'; '.join(f['text'] for f in findings[:3])}"
+             f"{' …' if len(findings) > 3 else ''} – prüfen (Haben: Änderungsprotokoll prüfen), "
+             "danach havora books checkpoint ack", CHECKPOINT, metrics)
+        return
+    if head is None:
+        value = "Kette noch leer (Haben nicht eingerichtet)"
+    elif (cfg.get("checkpoint") or {}).get("monitoring", True):
+        value = f"Nr. {head['seq']} · {head['hash']} (letzter Eintrag {head.get('at') or '?'})"
+    else:
+        value = f"Nr. {head['seq']} (Wert nicht gemeldet: books.checkpoint.monitoring false)"
+    errors = state.get("errors") or {}
+    targets = []
+    checkpoint_cfg = cfg.get("checkpoint") or {}
+    if checkpoint_cfg.get("replication"):
+        targets.append("Replikat")
+    if checkpoint_cfg.get("mail_to"):
+        targets.append("Mail an " + ", ".join(checkpoint_cfg["mail_to"]))
+    text = f"{value}; Ziele: {', '.join(['Monitoring'] + targets)}"
+    if age >= CRIT_HOURS:
+        line(CRIT, f"letzter erfolgreicher Lauf vor {age:.0f} h; {text}", CHECKPOINT, metrics)
+    elif age >= WARN_HOURS or errors:
+        problems = "; ".join(f"{TARGETS.get(k, k)}: {v}" for k, v in sorted(errors.items()))
+        prefix = f"letzter erfolgreicher Lauf vor {age:.0f} h; " if age >= WARN_HOURS else ""
+        line(WARN, f"{prefix}{problems + '; ' if problems else ''}{text}", CHECKPOINT, metrics)
+    else:
+        line(OK, text, CHECKPOINT, metrics)
 
 
 def unit_state():
@@ -81,3 +149,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    checkpoint()

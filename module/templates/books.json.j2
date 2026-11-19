@@ -1,0 +1,17 @@
+{#- Einstellungen für havora-books (sbin/havora-books, Timer
+    havora-books-checkpoint): Ziele des Prüfwerts und Mailweg. Enthält das
+    Passwort des SMTP-Kontos (0600 root). -#}
+{%- set books = config.books -%}
+{%- set mail = smtp() if books.checkpoint.mail_to else none -%}
+{{ {
+  "server": hostname('books'),
+  "archive_dir": home ~ "/archiv",
+  "checkpoint": {
+    "monitoring": books.checkpoint.monitoring,
+    "replication": books.checkpoint.replication,
+    "mail_to": books.checkpoint.mail_to,
+    "mail_interval_days": books.checkpoint.mail_interval_days,
+  },
+  "retention": {"replica_years": books.retention.replica_years},
+  "smtp": mail,
+} | tojson(indent=1) }}

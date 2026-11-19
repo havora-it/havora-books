@@ -1,0 +1,420 @@
+#!/usr/bin/python3 -I
+"""havora-books: Prüfwert der Hash-Kette von Haben außer Haus geben, als root.
+
+  havora-books checkpoint run       Kopf der Kette lesen, frühere Werte gegen
+                                    die Kette prüfen, an die Ziele geben
+                                    (Timer havora-books-checkpoint, stündlich)
+  havora-books checkpoint show      letzter Stand (JSON)
+  havora-books checkpoint verify "Nr. <seq> · <hash>"
+                                    einen außerhalb aufbewahrten Prüfwert gegen
+                                    die Kette prüfen (wie „Prüfwert vergleichen“
+                                    in Haben); Exit 0 passt, 2 Abweichung
+  havora-books checkpoint ack       gemeldete Abweichungen quittieren (nach
+                                    Klärung); havora status meldet sie dann
+                                    nicht mehr
+
+Haben (ab 0.10) hält den Kopf der Kette in audit_chain (seq, hash) und je
+Eintrag row_hash in audit_log; haben_integrity_problems() rechnet die Kette
+nach. Gelesen wird mit der Laufzeitrolle (DATABASE_URL aus haben.env) per
+psql im Container havora-db-postgres (havora-postgres); der tägliche Dump
+der Datenbank läuft als Eigentümer (MIGRATION_DATABASE_URL).
+
+Ziele (Antwortdatei books.checkpoint, Entscheidung Thorsten 2026-11-19,
+nichts fest auf einen Dienstleister verdrahtet):
+- monitoring: Wert und Alter im Dienst „Buchhaltung Prüfwert“ von havora
+  status, damit auch im Checkmk, das die Local Checks einsammelt
+- replication: Zeile in <home>/archiv/pruefwert.log; das Dataset
+  books/archiv repliziert bashclub-zsync mit, das Ziel behält die Stände
+- mail_to: Mail an externe Adressen (wöchentlich bei Änderung, sofort bei
+  einer Abweichung)
+
+Einstellungen: /etc/havora/books.json (havora apply). Zustand und Verlauf:
+/var/lib/havora-books/ (checkpoint.json, checkpoint.log).
+"""
+import datetime
+import email.message
+import email.utils
+import json
+import os
+import pwd
+import re
+import smtplib
+import socket
+import ssl
+import subprocess
+import sys
+import urllib.parse
+
+CONFIG = os.environ.get("HAVORA_BOOKS_CONFIG", "/etc/havora/books.json")
+STATE_DIR = os.environ.get("HAVORA_BOOKS_STATE", "/var/lib/havora-books")
+HOME = os.environ.get("HAVORA_HOME", "/srv/hv/books")
+DB_USER = "hv-db"
+DB_CONTAINER = "havora-db-postgres"
+DUMP_HOURS = 23
+# Erste Zeile von stdin: Passwort, Rest: SQL (Passwörter nie auf der Kommandozeile)
+PSQL = 'IFS= read -r PGPASSWORD; export PGPASSWORD; exec psql -h 127.0.0.1 -U "$1" -d "$2" -v ON_ERROR_STOP=1 -qAtX'
+DUMP = 'IFS= read -r PGPASSWORD; export PGPASSWORD; exec pg_dump -h 127.0.0.1 -U "$1" -d "$2" --no-password'
+PRUEFWERT = re.compile(r"(\d{1,15})\D+?([0-9a-f]{64})(?![0-9a-f])", re.I)
+
+
+class Failure(Exception):
+    pass
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+
+
+def iso(t):
+    return t.isoformat().replace("+00:00", "Z")
+
+
+def parse_time(text):
+    return datetime.datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
+
+
+def fmt(seq, hash_):
+    """Wie Haben (formatPruefwert): „Nr. 1234 · <SHA-256>“."""
+    return f"Nr. {seq} · {hash_}"
+
+
+def parse_pruefwert(text):
+    """Wie Haben (parsePruefwert): tolerant gegenüber Leerzeichen und Großbuchstaben."""
+    match = PRUEFWERT.search(" ".join(text.split()))
+    return (int(match.group(1)), match.group(2).lower()) if match else None
+
+
+# --- Zugang zur Datenbank -------------------------------------------------
+
+def credentials():
+    """{"runtime": (Rolle, Passwort, Datenbank), "owner": …} aus haben.env (0600 hv-books)."""
+    result = {}
+    with open(os.path.join(HOME, "haben.env"), encoding="utf-8") as f:
+        for raw in f:
+            key, _, value = raw.strip().partition("=")
+            if key in ("DATABASE_URL", "MIGRATION_DATABASE_URL") and value:
+                url = urllib.parse.urlsplit(value)
+                result["runtime" if key == "DATABASE_URL" else "owner"] = (
+                    urllib.parse.unquote(url.username or ""), urllib.parse.unquote(url.password or ""),
+                    url.path.lstrip("/"))
+    if "runtime" not in result:
+        raise Failure(f"{HOME}/haben.env: DATABASE_URL fehlt")
+    return result
+
+
+def db_command(script, role, data, stdout=subprocess.PIPE):
+    user, password, database = role
+    if os.environ.get("HAVORA_BOOKS_PSQL"):   # Tests: Ersatz für podman exec
+        argv = [os.environ["HAVORA_BOOKS_PSQL"], script, user, database]
+    else:
+        uid = pwd.getpwnam(DB_USER).pw_uid
+        argv = ["runuser", "-u", DB_USER, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
+                f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus",
+                "podman", "exec", "-i", DB_CONTAINER, "sh", "-c", script, "sh", user, database]
+    return subprocess.run(argv, input=f"{password}\n{data}".encode(), stdout=stdout, stderr=subprocess.PIPE,
+                          cwd="/", timeout=600)
+
+
+def sql(role, text):
+    """Zeilen als Listen von Spalten (psql -A, Trenner |)."""
+    run = db_command(PSQL, role, text)
+    if run.returncode != 0:
+        raise Failure("psql: " + " ".join(run.stderr.decode(errors="replace").split())[:300])
+    return [line.split("|") for line in run.stdout.decode().splitlines() if line]
+
+
+def head(role):
+    rows = sql(role, "SELECT c.seq, encode(c.hash, 'hex'), to_char(a.at AT TIME ZONE 'UTC', "
+                     "'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM audit_chain c LEFT JOIN audit_log a ON a.seq = c.seq;\n")
+    return {"seq": int(rows[0][0]), "hash": rows[0][1], "at": rows[0][2] or None} if rows else None
+
+
+def row_hashes(role, seqs):
+    """{seq: row_hash bzw. None} für die genannten Nummern."""
+    if not seqs:
+        return {}
+    values = ",".join(f"({int(s)})" for s in sorted(seqs))
+    rows = sql(role, f"SELECT v.seq, encode(a.row_hash, 'hex') FROM (VALUES {values}) v(seq) "
+                     "LEFT JOIN audit_log a ON a.seq = v.seq;\n")
+    return {int(r[0]): (r[1] or None) for r in rows}
+
+
+def chain_break(role, upto=None):
+    """Erster Befund der Kette (wie checkPruefwert in Haben) oder None."""
+    limit = f" AND seq <= {int(upto)}" if upto is not None else ""
+    rows = sql(role, "SELECT seq, befund FROM haben_integrity_problems(1) "
+                     f"WHERE art = 'kette'{limit} ORDER BY seq LIMIT 1;\n")
+    return {"seq": int(rows[0][0]) if rows[0][0] else None, "befund": "|".join(rows[0][1:])} if rows else None
+
+
+# --- Zustand -------------------------------------------------------------
+
+def load_config():
+    with open(CONFIG, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def load_state():
+    try:
+        with open(os.path.join(STATE_DIR, "checkpoint.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def write_atomic(path, text, mode=0o644):
+    tmp = f"{path}.neu"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def save_state(state):
+    os.makedirs(STATE_DIR, mode=0o750, exist_ok=True)
+    write_atomic(os.path.join(STATE_DIR, "checkpoint.json"), json.dumps(state, indent=1, ensure_ascii=False) + "\n")
+
+
+def history(path):
+    """[(Zeit, seq, hash)] aus einer Verlaufsdatei (Zeilen „<Zeit> Nr. <seq> · <hash>“)."""
+    entries = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for raw in f:
+                parsed = parse_pruefwert(raw.partition(" ")[2])
+                if parsed:
+                    entries.append((raw.split(" ", 1)[0], *parsed))
+    except FileNotFoundError:
+        pass
+    return entries
+
+
+def append(path, line):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+
+
+# --- Prüfen --------------------------------------------------------------
+
+def compare(role, recorded, acknowledged):
+    """Abweichungen der aufgezeichneten Werte von der Kette (quittierte ausgenommen)."""
+    known = {}
+    for _, seq, hash_ in recorded:
+        known.setdefault(seq, set()).add(hash_)
+    actual = row_hashes(role, known)
+    acked = {(a["seq"], a["expected"]) for a in acknowledged}
+    findings = []
+    for seq in sorted(known):
+        for expected in sorted(known[seq]):
+            if (seq, expected) in acked:
+                continue
+            if actual.get(seq) is None:
+                findings.append({"seq": seq, "expected": expected, "actual": None,
+                                 "text": f"Nr. {seq} fehlt in der Kette (Einträge gelöscht oder älteres Backup)"})
+            elif actual[seq] != expected:
+                findings.append({"seq": seq, "expected": expected, "actual": actual[seq],
+                                 "text": f"Nr. {seq} hat einen anderen Hash als aufgezeichnet (Kette neu berechnet)"})
+    broken = chain_break(role)
+    if broken and (broken["seq"], "kette") not in acked:
+        findings.append({"seq": broken["seq"], "expected": "kette", "actual": None,
+                         "text": f"Kette passt ab Nr. {broken['seq']} nicht mehr: {broken['befund']}"})
+    return findings
+
+
+def send_mail(cfg, subject, body):
+    conn = cfg.get("smtp")
+    if not conn:
+        raise Failure("kein Mailweg (weder havora-mail noch Abschnitt smtp)")
+    msg = email.message.EmailMessage()
+    msg["From"] = conn["sender"]
+    msg["To"] = ", ".join(cfg["checkpoint"]["mail_to"])
+    msg["Subject"] = subject
+    msg["Date"] = email.utils.formatdate(localtime=True)
+    msg["Message-ID"] = email.utils.make_msgid(domain=conn["sender_address"].rpartition("@")[2])
+    msg.set_content(body)
+    context = ssl.create_default_context()
+    host, server_hostname = conn["host"], conn["host"]
+    if conn.get("local"):
+        # Konto havora-smtp-books bei Stalwart (havora-mail): Submission nur
+        # von 127.0.0.1 (wie havora smtp test)
+        host = "127.0.0.1"
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    try:
+        if conn["encryption"] == "tls":
+            client = smtplib.SMTP_SSL(host, conn["port"], timeout=60, context=context,
+                                      local_hostname=socket.getfqdn())
+        else:
+            client = smtplib.SMTP(host, conn["port"], timeout=60, local_hostname=socket.getfqdn())
+            client._host = server_hostname
+            client.starttls(context=context)
+        with client:
+            if conn.get("username"):
+                client.login(conn["username"], conn["password"])
+            refused = client.send_message(msg)
+    except (OSError, smtplib.SMTPException) as e:
+        raise Failure(f"Mail an {msg['To']} gescheitert: {e}") from e
+    if refused:
+        raise Failure(f"Empfänger abgelehnt: {refused}")
+
+
+def mail_body(cfg, current, findings):
+    lines = [f"Prüfwert der Buchhaltung (Haben) auf {cfg['server']}, Stand {iso(now())}:", "",
+             f"    {fmt(current['seq'], current['hash'])}", ""]
+    if findings:
+        lines += ["ABWEICHUNG: Die Kette passt nicht mehr zu früher aufgezeichneten Werten:", ""]
+        lines += [f"  - {f['text']}" for f in findings] + [""]
+    lines += ["Bitte diese Mail aufbewahren. Der Wert lässt sich später in Haben unter",
+              "Einstellungen › Export › Änderungsprotokoll prüfen einfügen oder auf dem Server prüfen:",
+              f"    havora books checkpoint verify \"{fmt(current['seq'], current['hash'])}\"", "",
+              "Passt er nicht mehr zum Eintrag dieser Nummer, wurde die Kette nachträglich",
+              "verändert oder ein älterer Stand eingespielt.", "",
+              "-- ", "Havora Workspace, Modul Buchhaltung (havora-books)"]
+    return "\n".join(lines) + "\n"
+
+
+def dump(cfg, creds, state):
+    """Täglicher Dump der Datenbank books in das replizierte Dataset books/archiv."""
+    last = parse_time((state.get("dump") or {}).get("at"))
+    if last and now() - last < datetime.timedelta(hours=DUMP_HOURS):
+        return state.get("dump")
+    if "owner" not in creds:
+        raise Failure("MIGRATION_DATABASE_URL fehlt in haben.env")
+    target = os.path.join(cfg["archive_dir"], "datenbank", "books.sql")
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    tmp = target + ".neu"
+    with open(tmp, "wb") as out:
+        run = db_command(DUMP, creds["owner"], "", stdout=out)
+    if run.returncode != 0:
+        os.unlink(tmp)
+        raise Failure("pg_dump: " + " ".join(run.stderr.decode(errors="replace").split())[:300])
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, target)
+    return {"at": iso(now()), "bytes": os.path.getsize(target), "file": target}
+
+
+def run_checkpoint():
+    cfg = load_config()
+    state = load_state()
+    state["last_run"] = iso(now())
+    errors = {}
+    try:
+        creds = credentials()
+        current = head(creds["runtime"])
+        local_log = os.path.join(STATE_DIR, "checkpoint.log")
+        replica_log = os.path.join(cfg["archive_dir"], "pruefwert.log")
+        recorded = history(local_log)
+        if cfg["checkpoint"]["replication"]:
+            recorded += history(replica_log)
+        findings = compare(creds["runtime"], recorded, state.get("acknowledged", []))
+        new_findings = [f for f in findings if f not in state.get("findings", [])]
+        state["findings"] = findings
+        state["head"] = current
+        state["last_ok"] = state["last_run"]
+        if current:
+            line = f"{state['last_run']} {fmt(current['seq'], current['hash'])}"
+            last_local = history(local_log)[-1:] or [None]
+            if not last_local[0] or last_local[0][1:] != (current["seq"], current["hash"]):
+                os.makedirs(STATE_DIR, mode=0o750, exist_ok=True)
+                append(local_log, line)
+            if cfg["checkpoint"]["replication"]:
+                try:
+                    last_replica = history(replica_log)[-1:] or [None]
+                    if not last_replica[0] or last_replica[0][1:] != (current["seq"], current["hash"]):
+                        append(replica_log, line)
+                    state["replication"] = {"at": state["last_run"], "file": replica_log}
+                except OSError as e:
+                    errors["replication"] = f"{replica_log}: {e}"
+        if cfg["checkpoint"]["mail_to"] and current:
+            mailed = state.get("mail") or {}
+            due = (not mailed.get("seq") or (mailed["seq"], mailed["hash"]) != (current["seq"], current["hash"]))
+            last = parse_time(mailed.get("at"))
+            interval = datetime.timedelta(days=cfg["checkpoint"]["mail_interval_days"])
+            if new_findings or (due and (not last or now() - last >= interval)):
+                try:
+                    subject = ("ABWEICHUNG " if findings else "") + f"Prüfwert Buchhaltung {cfg['server']}: " \
+                        + fmt(current["seq"], current["hash"])[:24] + "…"
+                    send_mail(cfg, subject, mail_body(cfg, current, findings))
+                    state["mail"] = {"at": state["last_run"], "seq": current["seq"], "hash": current["hash"],
+                                     "to": cfg["checkpoint"]["mail_to"]}
+                except Failure as e:
+                    errors["mail"] = str(e)
+        try:
+            state["dump"] = dump(cfg, creds, state)
+        except (Failure, OSError) as e:
+            errors["dump"] = str(e)
+    except (Failure, OSError, subprocess.TimeoutExpired, KeyError, ValueError) as e:
+        errors["run"] = str(e)
+    state["errors"] = errors
+    save_state(state)
+    for key, text in errors.items():
+        print(f"FEHLER {key}: {text}", file=sys.stderr)
+    return 1 if "run" in errors else 0
+
+
+def verify(text):
+    parsed = parse_pruefwert(text)
+    if not parsed:
+        print("Kein Prüfwert erkannt (Format „Nr. <Nummer> · <SHA-256>“)", file=sys.stderr)
+        return 2
+    seq, expected = parsed
+    role = credentials()["runtime"]
+    actual = row_hashes(role, [seq]).get(seq)
+    if actual is None:
+        current = head(role)
+        print(f"FEHLT: Nr. {seq} gibt es in der Kette nicht (Kopf: Nr. {current['seq'] if current else '–'}); "
+              "Einträge gelöscht oder älteres Backup eingespielt")
+        return 2
+    if actual != expected:
+        print(f"ABWEICHEND: Nr. {seq} hat heute {actual}, aufbewahrt war {expected}: Kette bis hier neu berechnet")
+        return 2
+    broken = chain_break(role, seq)
+    if broken:
+        print(f"BESCHÄDIGT: Hash von Nr. {seq} stimmt, aber ab Nr. {broken['seq']} passt die Kette nicht: "
+              f"{broken['befund']}")
+        return 2
+    print(f"OK: Nr. {seq} stimmt, die Kette bis hier ist lückenlos nachgerechnet")
+    return 0
+
+
+def ack():
+    state = load_state()
+    findings = state.get("findings") or []
+    if not findings:
+        print("Keine Abweichung offen")
+        return 0
+    stamp = iso(now())
+    state.setdefault("acknowledged", []).extend(
+        {"seq": f["seq"], "expected": f["expected"], "at": stamp, "text": f["text"]} for f in findings)
+    state["findings"] = []
+    save_state(state)
+    print(f"{len(findings)} Abweichung(en) quittiert; der Verlauf bleibt unverändert")
+    return 0
+
+
+def main(argv):
+    if len(argv) >= 2 and argv[0] == "checkpoint":
+        if argv[1] == "run" and len(argv) == 2:
+            return run_checkpoint()
+        if argv[1] == "show" and len(argv) == 2:
+            print(json.dumps(load_state(), indent=1, ensure_ascii=False))
+            return 0
+        if argv[1] == "verify" and len(argv) >= 3:
+            try:
+                return verify(" ".join(argv[2:]))
+            except (Failure, OSError) as e:
+                print(f"FEHLER: {e}", file=sys.stderr)
+                return 1
+        if argv[1] == "ack" and len(argv) == 2:
+            return ack()
+    print(__doc__.split("\n\n")[1], file=sys.stderr)
+    return 64
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -22,12 +22,20 @@
           "default": {},
           "properties": {
             "owner_group": {
-              "allOf": [{"$ref": "#/$defs/books_ad_group"}],
+              "allOf": [
+                {
+                  "$ref": "#/$defs/books_ad_group"
+                }
+              ],
               "default": "havora-books-owners",
               "description": "Mitglieder sind Inhaber in Haben (alle Rechte: buchen, festschreiben, Einstellungen, API-Tokens). Die erste Anmeldung eines Mitglieds richtet Haben ein"
             },
             "tax_advisor_group": {
-              "allOf": [{"$ref": "#/$defs/books_ad_group"}],
+              "allOf": [
+                {
+                  "$ref": "#/$defs/books_ad_group"
+                }
+              ],
               "default": "havora-books-taxadvisors",
               "description": "Lesezugang der Steuerberatung (Auswertungen, DATEV-Export). Wer in beiden Gruppen ist, wird abgewiesen"
             }
@@ -37,6 +45,57 @@
           "type": "boolean",
           "default": true,
           "description": "Stündliche Hintergrundjobs von Haben (wiederkehrende Rechnungen, Dauerbelege, Umrechnungskurse vom BMF, Basiszinssatz der Bundesbank, Fristen-Mails). false setzt HABEN_SCHEDULER=off"
+        },
+        "checkpoint": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "description": "Prüfwert der Hash-Kette von Haben („Nr. <seq> · <SHA-256>“) außer Haus geben (Entscheidung Thorsten 2026-11-19). Der Timer havora-books-checkpoint liest stündlich den Kopf der Kette, prüft alle früher aufgezeichneten Werte gegen die Kette (havora status: CRIT bei Abweichung) und gibt neue Werte an die eingeschalteten Ziele. Keines der Ziele ist an einen bestimmten Dienstleister gebunden",
+          "properties": {
+            "monitoring": {
+              "type": "boolean",
+              "default": true,
+              "description": "Wert und Alter im Dienst „Buchhaltung Prüfwert“ von havora status (--checkmk): das Monitoring, das die Local Checks einsammelt (z. B. Checkmk über cmk-push-agent), hält den Verlauf der Werte. false: der Dienst prüft weiter, nennt den Wert aber nicht"
+            },
+            "replication": {
+              "type": "boolean",
+              "default": true,
+              "description": "Neue Werte als Zeile in pruefwert.log im Dataset books/archiv (<pool>/hv/books/archiv), das bashclub-zsync mit auf das Replikationsziel überträgt; dort hält jeder Snapshot den Stand fest, den der Kundenserver nicht mehr ändern kann"
+            },
+            "mail_to": {
+              "type": "array",
+              "default": [],
+              "uniqueItems": true,
+              "maxItems": 5,
+              "items": {
+                "type": "string",
+                "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+              },
+              "description": "Externe Empfänger des Prüfwerts (z. B. Steuerberatung, Dienstleister oder ein eigenes Postfach außerhalb dieses Servers); leer = keine Mail. Verschickt über havora-mail bzw. den Abschnitt smtp"
+            },
+            "mail_interval_days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 31,
+              "default": 7,
+              "description": "Mail höchstens alle so viele Tage, und nur wenn sich der Wert geändert hat; eine Abweichung geht sofort raus"
+            }
+          }
+        },
+        "retention": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "description": "Aufbewahrung auf dem Replikationsziel (bashclub-zsync). Das Ziel richtet der Betreiber des Backupservers ein; havora kann sie vom Kundenserver aus nicht prüfen und meldet sie nur als Hinweis",
+          "properties": {
+            "replica_years": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 30,
+              "default": 10,
+              "description": "So viele Jahre müssen die Snapshots von books, books/belege und books/archiv auf dem Replikationsziel mindestens bleiben (§ 147 AO, § 257 HGB: 10 Jahre ab Ende des Kalenderjahrs, also bis zu ein Jahr mehr). Einrichtung: freehold-docs, betrieb/buchhaltung-gobd.md"
+            }
+          }
         }
       }
     }
