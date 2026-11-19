@@ -89,6 +89,8 @@ def test_module_contract():
     assert META["smtp"] == {"name": "Buchhaltung"}
     assert "havora-books-checkpoint.timer" in META["enable"]
     assert {"books", "books/belege", "books/archiv"} == {d["name"] for d in META["datasets"]}
+    # Kennzeichen für die Langzeit-Konfiguration von bashclub-zsync (erben die Kinder)
+    assert META["datasets"][0]["properties"] == {"bashclub:zsync-longterm": "all"}
     # Namen nur unter exposure (ADR 0042)
     assert "hostnames" not in META and "internal_hostnames" not in META
     (web,) = META["exposure"]

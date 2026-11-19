@@ -22,8 +22,15 @@ package: havora-books
 tier: optional
 user: hv-books
 datasets:
-  # Home: Umgebung, Podman-Speicher (Image ~400 MB), ERiC (falls geladen)
+  # Home: Umgebung, Podman-Speicher (Image ~400 MB), ERiC (falls geladen).
+  # bashclub:zsync-longterm (ab 0.2.0, erben die Kinder): Kennzeichen für
+  # eine zweite Konfiguration von bashclub-zsync auf dem Backupserver
+  # (tag=bashclub:zsync-longterm, snapshot_filter="monthly=132"), die nur
+  # diese Datasets lange aufbewahrt (books.retention.replica_years); ohne
+  # eine solche Konfiguration wirkungslos. Anleitung: freehold-docs
+  # betrieb/buchhaltung-gobd.md
   - name: books
+    properties: {"bashclub:zsync-longterm": all}
   # Belegdateien (GoBD: Aufbewahrungsfrist, gehört ins Backup), abgelegt
   # unter dem SHA-256 der Datei; einmal geschrieben, oft gelesen
   - name: books/belege
