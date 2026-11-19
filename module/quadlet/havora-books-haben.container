@@ -38,8 +38,11 @@ NoNewPrivileges=true
 DropCapability=all
 LogDriver=journald
 LogOpt=tag=haben
-# Ohne curl im Image: Bun hat fetch eingebaut (wie HEALTHCHECK des Images)
-HealthCmd=bun -e "fetch('http://127.0.0.1:3000/login').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+# Ohne curl im Image: Bun hat fetch eingebaut (wie HEALTHCHECK des Images).
+# Der Wert darf NICHT mit " enden: Quadlet (Podman 5.4.2) verliert dann das
+# letzte Anführungszeichen, /bin/sh meldet „Unterminated quoted string“ und
+# der Container gilt nie als healthy (0.1.1). Deshalb außen ' und innen "
+HealthCmd=bun -e 'fetch("http://127.0.0.1:3000/login").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'
 HealthInterval=30s
 HealthTimeout=10s
 # Erster Start: Image und 190 Migrationen (lokal ~10 s)
