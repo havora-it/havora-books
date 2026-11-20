@@ -7,13 +7,14 @@ sec=/var/lib/havora/secrets
 # Mit runuser bleibt der Prozess in der cgroup der root-Sitzung, podman fällt auf
 # cgroupfs zurück und podman exec scheitert (crun: cgroup.procs Permission denied)
 as_user() { u=$1; shift; systemd-run -q --user -M "$u@" --pipe --wait "$@"; }
-# psql im Container von havora-postgres; $1 Rolle, $2 Passwortdatei, Rest SQL
+# psql im Container von havora-postgres; $1 Rolle, $2 Passwortdatei, Rest SQL.
+# SQL kommt über stdin: ohne ON_ERROR_STOP endet psql trotz Fehler mit 0
 # shellcheck disable=SC2016 # Skript für sh -c im Container
 pg() {
 	role=$1 pwfile=$2
 	shift 2
 	{ cat "$pwfile"; echo; echo "$*"; } | as_user hv-db \
-		podman exec -i havora-db-postgres sh -c 'IFS= read -r PGPASSWORD; export PGPASSWORD; exec psql -h 127.0.0.1 -U "$1" -d books -qAtX' sh "$role"
+		podman exec -i havora-db-postgres sh -c 'IFS= read -r PGPASSWORD; export PGPASSWORD; exec psql -h 127.0.0.1 -U "$1" -d books -v ON_ERROR_STOP=1 -qAtX' sh "$role"
 }
 admin() { as_user hv-db podman exec havora-db-postgres psql -U postgres -d books -qAtX -c "$1"; }
 healthy() {
@@ -44,7 +45,7 @@ laeuft)
 	;;
 sperren)
 	for q in "ALTER TABLE invoices DISABLE TRIGGER USER" "CREATE TABLE x (i int)" "CREATE TEMP TABLE y (i int)"; do
-		if out=$(pg books_runtime $sec/db_books_runtime "$q" 2>&1); then echo "erlaubt: $q"; exit 1; fi
+		if out=$(pg books_runtime $sec/db_books_runtime "$q" 2>&1); then echo "erlaubt: $q ($out)"; exit 1; fi
 		echo "OK abgewiesen: $q ($(echo "$out" | head -1))"
 	done
 	# Lesen geht (Haben hat die Rechte vergeben)
