@@ -1,0 +1,33 @@
+#!/usr/bin/python3
+"""Ersatz für psql/pg_dump im Container (HAVORA_BOOKS_PSQL): Antworten aus FAKE_DB (JSON).
+
+Aufruf: fake_psql <skript> <rolle> <datenbank>; stdin: Passwort, dann SQL.
+FAKE_DB: {"head": [seq, hash, at] | null, "rows": {"seq": hash}, "broken": [seq, befund] | null,
+"fail": bool}. Jeder Aufruf hängt "<rolle> <passwort>" an FAKE_DB.calls an.
+"""
+import json
+import os
+import re
+import sys
+
+script, role = sys.argv[1], sys.argv[2]
+password, _, sql = sys.stdin.read().partition("\n")
+db = json.load(open(os.environ["FAKE_DB"]))
+with open(os.environ["FAKE_DB"] + ".calls", "a") as f:
+    f.write(f"{role} {password}\n")
+if db.get("fail"):
+    print("FATAL: kaputt", file=sys.stderr)
+    sys.exit(2)
+if "pg_dump" in script:
+    print("-- PostgreSQL database dump")
+elif "FROM audit_chain" in sql:
+    if db.get("head"):
+        print("|".join(str(x) for x in db["head"]))
+elif "VALUES" in sql:
+    for seq in re.findall(r"\((\d+)\)", sql.split("VALUES", 1)[1].split(" v(seq)")[0]):
+        print(f"{seq}|{db['rows'].get(seq, '')}")
+elif "haben_integrity_problems" in sql:
+    if db.get("broken"):
+        limit = re.search(r"seq <= (\d+)", sql)
+        if not limit or db["broken"][0] <= int(limit.group(1)):
+            print(f"{db['broken'][0]}|{db['broken'][1]}")

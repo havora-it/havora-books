@@ -1,0 +1,13 @@
+[Unit]
+Description=Havora Workspace: Prüfwert der Buchhaltung prüfen und außer Haus geben
+Documentation=https://code.bashclub.org/freehold-office/havora-books
+# Nur mit entsperrten Daten (Home von hv-books)
+ConditionPathIsMountPoint=/srv/hv/books
+After=havora-unlock.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/havora-books checkpoint run
+TimeoutStartSec=900
+Nice=10
+IOSchedulingClass=idle

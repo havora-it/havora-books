@@ -5,7 +5,7 @@ Modul `books` für Havora Workspace: Buchhaltung auf Basis von
 (ZUGFeRD, XRechnung), Belege, Bankabgleich (CSV, CAMT), doppelte Buchführung, EÜR, UStVA und
 DATEV-Export.
 
-> **Nur havora-testing.** Haben ist Beta (0.6), das Datenmodell ist nicht stabil und die
+> **Nur havora-testing.** Haben ist Beta (0.11), das Datenmodell ist nicht stabil und die
 > Steuerlogik ist nicht unabhängig geprüft. Das Modul wird vorerst nicht released
 > (Thorsten, 2026-11-10). Keine echten Buchhaltungsdaten, nichts an ELSTER senden.
 
@@ -23,25 +23,49 @@ DATEV-Export.
 
 | Teil | Inhalt |
 |---|---|
-| Dienstnutzer | `hv-books`, Datasets `books` (Home) und `books/belege` (recordsize 1M) |
-| Container | `havora-books-haben` (Image `registry.havora-it.de/havora-books/haben:0.6`), rootless, read-only, ohne Capabilities, Healthcheck mit `Notify=healthy`, `HealthOnFailure=kill`, `MemoryHigh=640M`/`MemoryMax=768M` |
-| Datenbank | `books` im gemeinsamen PostgreSQL (havora-postgres) über 169.254.1.3; Rolle ohne Superuser, Eigentümerin der Datenbank. Lokal geprüft mit PostgreSQL 18.6: alle 190 Migrationen und die E2E-Tests von Haben laufen so |
+| Dienstnutzer | `hv-books`, Datasets `books` (Home), `books/belege` (recordsize 1M) und `books/archiv` (Prüfwerte, Dump der Datenbank) |
+| Container | `havora-books-haben` (Image `registry.havora-it.de/havora-books/haben:0.11`), rootless, read-only, ohne Capabilities, Healthcheck mit `Notify=healthy`, `HealthOnFailure=kill`, `MemoryHigh=640M`/`MemoryMax=768M` |
+| Datenbank | `books` im gemeinsamen PostgreSQL (havora-postgres) über 169.254.1.3, getrennte Rollen (ab 0.2.0): `books_runtime` für den Server (`DATABASE_URL`, kein Eigentum, keine Mitgliedschaft, nur CONNECT; Tabellenrechte vergibt Haben nach der Migration), `books` als Eigentümerin nur für Migrationen (`MIGRATION_DATABASE_URL`). Der Server kann die Sperr-Trigger damit nicht per `ALTER TABLE … DISABLE TRIGGER` abschalten |
 | Anmeldung | nur SSO (`OIDC_ONLY=true`) über Authelia, Client `books`. Rolle aus genau einer AD-Gruppe: `books.access.owner_group` (Inhaber, Standard `havora-books-owners`) bzw. `books.access.tax_advisor_group` (Steuerberatung, lesend, Standard `havora-books-taxadvisors`) |
 | Caddy | `books.<domain>` → `127.0.0.1:8235`. Haben (Nitro node-server) kann keinen Unix-Socket, daher TCP (Ausnahme nach ADR 0037) |
 | Erreichbarkeit | `exposure` `books.web`, Klasse `optional`, Standard intern (ADR 0042, havora-core ≥ 0.109.0) |
-| Status | `bin/status`: Container aktiv, Anmeldeseite antwortet, SSO-Modus |
-| Backup | Dataset `books/belege` (Belegdateien) und die Datenbank `books` (Dataset `db/data` von havora-postgres) per ZFS-Snapshot und zsync. Das restic-Backup von Haben bleibt aus. `books_encryption_key` (HABEN_ENCRYPTION_KEY) gehört in die Schlüsselsicherung: ohne ihn sind ELSTER-Zertifikat, Mail- und Bankzugänge nach einer Wiederherstellung unlesbar |
+| Status | `bin/status`: „Buchhaltung“ (Container aktiv, Anmeldeseite antwortet, SSO-Modus) und „Buchhaltung Prüfwert“ (s. u.) |
+| Backup | Datasets `books/belege` (Belegdateien), `books/archiv` (täglicher Dump `datenbank/books.sql`) und die Datenbank `books` (Dataset `db/data` von havora-postgres) per ZFS-Snapshot und zsync. Aufbewahrung auf dem Ziel: `books.retention.replica_years` (Standard 10), einzurichten beim Betreiber des Backupservers. Das restic-Backup von Haben bleibt aus. `books_encryption_key` (HABEN_ENCRYPTION_KEY) gehört in die Schlüsselsicherung: ohne ihn sind ELSTER-Zertifikat, Mail- und Bankzugänge nach einer Wiederherstellung unlesbar |
 
 Bewusst aus: ERiC/ELSTER (nur Simulation), KI-Auslesung, automatischer Kontoabruf (Enable Banking).
 Nach außen lädt Haben im Betrieb nur Umrechnungskurse (bundesfinanzministerium.de) und den
 Basiszinssatz (api.statistiken.bundesbank.de); `books.scheduler: false` schaltet diese Jobs ab.
+
+## Prüfwert der Hash-Kette (ab 0.2.0)
+
+Haben verkettet sein Änderungsprotokoll (`audit_log`, SHA-256) und versiegelt Festgeschriebenes. Wer die
+Datenbank voll im Zugriff hat, kann die Kette neu berechnen; auffallen tut das nur gegen einen Prüfwert
+(`Nr. <seq> · <hash>`), der außerhalb des Servers liegt. Haben selbst mailt ihn wöchentlich an die
+Erinnerungsadresse; dieses Modul gibt ihn zusätzlich an konfigurierbare Ziele (Entscheidung Thorsten
+2026-11-19, nichts fest auf einen Dienstleister verdrahtet):
+
+| Ziel | Antwortdatei | Standard |
+|---|---|---|
+| Monitoring: Dienst „Havora Buchhaltung Prüfwert“ in `havora status --checkmk` mit Wert, `seq` und `age_hours`; wer die Local Checks einsammelt (z. B. Checkmk über cmk-push-agent), hat den Verlauf | `books.checkpoint.monitoring` | an |
+| Replikationsziel: Zeile in `books/archiv/pruefwert.log`, bashclub-zsync überträgt sie mit; jeder Snapshot auf dem Ziel hält den Stand | `books.checkpoint.replication` | an |
+| Mail an externe Adressen (wöchentlich bei Änderung, Abweichung sofort) | `books.checkpoint.mail_to`, `mail_interval_days` | aus (leer) |
+
+`havora-books-checkpoint.timer` (stündlich) liest den Kopf (`audit_chain`) mit der Laufzeitrolle, prüft alle
+bisher aufgezeichneten Werte gegen `audit_log.row_hash` und rechnet die Kette nach
+(`haben_integrity_problems`). Eine Abweichung meldet der Dienst als CRIT, bis sie geklärt und mit
+`havora books checkpoint ack` quittiert ist. Einen aufbewahrten Wert prüft
+`havora books checkpoint verify "Nr. 123 · <hash>"` (wie „Prüfwert vergleichen“ in Haben).
+
+Grenzen: Wer root auf dem Server hat, kann auch den lokalen Verlauf (`/var/lib/havora-books`) ändern;
+dann hilft nur der Vergleich mit einem Wert von außen (Monitoring-Verlauf, Snapshot auf dem
+Replikationsziel, Mail). Einen qualifizierten Zeitstempel (RFC 3161) gibt es noch nicht.
 
 ## Ausprobieren (Testserver mit havora-testing)
 
 1. AD-Gruppen anlegen und sich zuordnen (genau eine Gruppe je Konto):
    `samba-tool group add havora-books-owners` und `samba-tool group addmembers havora-books-owners <konto>`
    (bzw. über SAMADCON).
-2. `apt install havora-books` (zieht havora-core ≥ 0.109.0 aus havora-testing).
+2. `apt install havora-books` (zieht havora-core ≥ 0.140.0 und havora-postgres ≥ 0.7.0 aus havora-testing).
 3. `havora module enable books` (legt Nutzer, Datasets, Datenbank, OIDC-Client und Caddy-Block an).
 4. `havora status` zeigt „Havora Buchhaltung“. Aufruf `https://books.<domain>` über WireGuard bzw.
    im LAN; „Mit Havora-Anmeldung einrichten“. Die erste Anmeldung eines Inhabers richtet Haben ein.

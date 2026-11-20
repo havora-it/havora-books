@@ -11,8 +11,9 @@ Rules-Requires-Root: no
 
 Package: havora-books
 Architecture: all
-# exposure (ADR 0042) kennt havora-core erst ab 0.109.0
-Depends: havora-core (>= 0.109.0), havora-host (>= 0.5.0), havora-postgres (>= 0.4.0),
+# runtime_account für PostgreSQL (getrennte Rollen) ab havora-core 0.140.0
+# bzw. havora-postgres 0.7.0
+Depends: havora-core (>= 0.140.0), havora-host (>= 0.5.0), havora-postgres (>= 0.7.0),
  podman, python3, ${misc:Depends}
 # Nur havora-testing: freehold-ci publish (check.sh) veröffentlicht ein
 # Paket mit diesem Feld in kein anderes Repository; eine spätere Freigabe

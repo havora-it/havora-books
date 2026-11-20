@@ -50,7 +50,12 @@ def render(path, cfg, visibility="internal"):
         config=cfg,
         hostname=lambda label: f"{label}.{cfg['domain']['primary']}",
         secret=lambda name: f"secret-{name}",
-        database=lambda: {"name": "books", "user": "books", "port": 5432, "password": "Pw0rd123"},
+        database=lambda: {"name": "books", "user": "books", "port": 5432, "password": "Pw0rd123",
+                          "runtime_user": "books_runtime", "runtime_password": "Rt/Pw:9"},
+        smtp=lambda: {"source": "mail", "local": True, "host": "mail.muster.de", "port": 4587,
+                      "encryption": "starttls", "username": "havora-smtp-books@muster.de", "password": "smtp-pw",
+                      "sender": "Buchhaltung <buchhaltung@muster.de>", "sender_name": "Buchhaltung",
+                      "sender_address": "buchhaltung@muster.de"},
         visibility=lambda label: visibility,
         home="/srv/hv/books",
     )
@@ -79,7 +84,13 @@ def test_module_contract():
     assert META["tier"] == "optional"
     assert META["user"] == "hv-books"
     assert {"db", "identity", "proxy"} <= set(META["requires"])
-    assert META["databases"] == ["books"]
+    # Getrennte Rollen (Entscheidung 2026-11-19)
+    assert META["databases"] == [{"name": "books", "runtime_account": True}]
+    assert META["smtp"] == {"name": "Buchhaltung"}
+    assert "havora-books-checkpoint.timer" in META["enable"]
+    assert {"books", "books/belege", "books/archiv"} == {d["name"] for d in META["datasets"]}
+    # Kennzeichen für die Langzeit-Konfiguration von bashclub-zsync (erben die Kinder)
+    assert META["datasets"][0]["properties"] == {"bashclub:zsync-longterm": "all"}
     # Namen nur unter exposure (ADR 0042)
     assert "hostnames" not in META and "internal_hostnames" not in META
     (web,) = META["exposure"]
@@ -102,7 +113,12 @@ def test_env_sso_only_and_database():
     assert env["OIDC_GROUP_STEUERBERATUNG"] == "havora-books-taxadvisors"
     assert env["BETTER_AUTH_URL"] == "https://books.muster.de"
     url = urllib.parse.urlsplit(env["DATABASE_URL"])
-    assert (url.hostname, url.port, url.username, url.path) == ("169.254.1.3", 5432, "books", "/books")
+    assert (url.hostname, url.port, url.username, url.path) == ("169.254.1.3", 5432, "books_runtime", "/books")
+    assert urllib.parse.unquote(url.password) == "Rt/Pw:9"
+    owner = urllib.parse.urlsplit(env["MIGRATION_DATABASE_URL"])
+    assert (owner.hostname, owner.username, urllib.parse.unquote(owner.password)) == \
+        ("169.254.1.3", "books", "Pw0rd123")
+    assert env["HABEN_UPDATE_CHECK"] == "off"
     assert env["HABEN_ENCRYPTION_KEY"] == "secret-books_encryption_key"
     # Leere Werte lehnt Haben teils ab (z. B. ELSTER_HERSTELLER_ID); nichts zu ELSTER, KI, Bank
     assert all(v for v in env.values())
@@ -133,7 +149,7 @@ def test_quadlet_rules():
     q.optionxform = str
     q.read_string(text)
     c, s = q["Container"], q["Service"]
-    assert c["Image"] == "registry.havora-it.de/havora-books/haben:0.6"
+    assert c["Image"] == "registry.havora-it.de/havora-books/haben:0.11"
     assert c["PublishPort"].startswith("127.0.0.1:8235:")
     assert c["Notify"] == "healthy" and c["HealthOnFailure"] == "kill"
     assert c["HealthCmd"] and c["ReadOnly"] == "true" and c["DropCapability"] == "all"
@@ -194,3 +210,70 @@ def test_status_unreachable(tmp_path):
 def test_testing_only_marker():
     control = (ROOT / "debian/control").read_text()
     assert "\nXB-Havora-Channel: testing\n" in control
+
+
+def test_books_json():
+    cfg = json.loads(render(MODULE / "templates/books.json.j2", config()))
+    assert cfg["checkpoint"] == {"monitoring": True, "replication": True, "mail_to": [], "mail_interval_days": 7}
+    assert cfg["smtp"] is None and cfg["archive_dir"] == "/srv/hv/books/archiv"
+    assert cfg["retention"] == {"replica_years": 10} and cfg["server"] == "books.muster.de"
+    cfg = json.loads(render(MODULE / "templates/books.json.j2", config({"checkpoint": {"mail_to": ["a@b.de"]}})))
+    assert cfg["smtp"]["username"] == "havora-smtp-books@muster.de"
+    jsonschema.validate({"books": config({"checkpoint": {"mail_to": ["a@b.de"]}})["books"]}, SCHEMA)
+    for bad in ({"retention": {"replica_years": 9}}, {"checkpoint": {"mail_to": ["kein"]}}):
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate({"books": config(bad)["books"]}, SCHEMA)
+
+
+def test_retention_notice():
+    (notice,) = [n for n in META["notices"] if n["path"] == "books/retention/replica_years"]
+    assert notice["level"] == "info" and "replica_years" in notice["message"]
+
+
+def checkpoint_status(tmp_path, state, cfg=None):
+    (tmp_path / "state").mkdir(exist_ok=True)
+    if state is not None:
+        (tmp_path / "state/checkpoint.json").write_text(json.dumps(state))
+    (tmp_path / "books.json").write_text(json.dumps(cfg or {"checkpoint": {"monitoring": True, "replication": True,
+                                                                        "mail_to": []}}))
+    (tmp_path / "haben.env").write_text("OIDC_ONLY=true\n")
+    env = dict(os.environ, HAVORA_HOME=str(tmp_path), HAVORA_BOOKS_URL="http://127.0.0.1:9",
+               HAVORA_BOOKS_UNIT_STATE="failed", HAVORA_BOOKS_STATE=str(tmp_path / "state"),
+               HAVORA_BOOKS_CONFIG=str(tmp_path / "books.json"))
+    done = subprocess.run([str(MODULE / "bin/status")], env=env, capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    (first, second) = done.stdout.strip().splitlines()
+    assert first.startswith('2 "Buchhaltung" ')
+    return second
+
+
+def _ago(hours):
+    import datetime
+    t = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)
+    return t.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+HASH = "ab" * 32
+
+
+def test_checkpoint_status(tmp_path):
+    assert checkpoint_status(tmp_path, None).startswith('1 "Buchhaltung Prüfwert" - noch kein')
+    ok = {"last_ok": _ago(0.5), "head": {"seq": 42, "hash": HASH, "at": "2026-11-19T10:00:00Z"}, "errors": {}}
+    out = checkpoint_status(tmp_path, ok)
+    assert out.startswith('0 "Buchhaltung Prüfwert" seq=42|age_hours=0.5 Nr. 42 · ' + HASH)
+    assert "Ziele: Monitoring, Replikat" in out
+    hidden = checkpoint_status(tmp_path, ok, {"checkpoint": {"monitoring": False, "mail_to": ["a@b.de"]}})
+    assert HASH not in hidden and "Mail an a@b.de" in hidden
+    assert checkpoint_status(tmp_path, dict(ok, last_ok=_ago(5))).startswith("1 ")
+    assert checkpoint_status(tmp_path, dict(ok, last_ok=_ago(30))).startswith("2 ")
+    assert checkpoint_status(tmp_path, dict(ok, errors={"mail": "kaputt"})).startswith("1 ")
+    bad = dict(ok, findings=[{"seq": 7, "expected": HASH, "actual": None, "text": "Nr. 7 fehlt in der Kette"}])
+    out = checkpoint_status(tmp_path, bad)
+    assert out.startswith("2 ") and "ABWEICHUNG" in out and "Nr. 7 fehlt" in out
+
+
+def test_systemd_units():
+    service = (ROOT / "debian/havora-books.havora-books-checkpoint.service").read_text()
+    assert "ExecStart=/usr/sbin/havora-books checkpoint run" in service
+    assert "OnCalendar=hourly" in (ROOT / "debian/havora-books.havora-books-checkpoint.timer").read_text()
+    assert "--no-enable --no-start" in (ROOT / "debian/rules").read_text()
