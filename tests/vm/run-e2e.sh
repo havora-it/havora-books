@@ -28,5 +28,9 @@ trap 'rm -rf "$work"' EXIT
 sed -n '1,/^check "Samba, Authelia, SAMADCON, Caddy healthy/p' "$vm/proxmox/run-minimal.sh" >"$work/run.sh"
 grep -q 'SAMADCON, Caddy healthy' "$work/run.sh" || { echo "run-minimal.sh: Ankerzeile fehlt" >&2; exit 1; }
 cat "$here/books-steps.sh" >>"$work/run.sh"
-cp "$vm"/proxmox/bashclub-os-sut.sh "$work/" 2>/dev/null || true
+# run-minimal.sh ruft "$input/bashclub-os-sut.sh" auf: die Skripte zum Aufsetzen
+# der VM deshalb aus dem übergebenen freehold-vm nach <eingabe> kopieren, sonst
+# gilt der ältere Stand der Eingabe (ohne --cpu host bricht Bun ab: SSE4.2 fehlt)
+cp "$vm/proxmox/bashclub-os-sut.sh" "$vm/proxmox/sut-prepare.sh" "$input/"
+grep -q -- '--cpu host' "$input/bashclub-os-sut.sh" || { echo "bashclub-os-sut.sh ohne --cpu host (freehold-vm#35 fehlt)" >&2; exit 1; }
 sh "$work/run.sh" "$input" "$keep"

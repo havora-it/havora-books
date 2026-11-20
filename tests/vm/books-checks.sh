@@ -3,19 +3,21 @@
 # Aufruf: books-checks.sh <prüfung>
 set -eu
 sec=/var/lib/havora/secrets
+# podman des Dienstnutzers im Dienste-Manager starten (systemd-run --user -M):
+# Mit runuser bleibt der Prozess in der cgroup der root-Sitzung, podman fällt auf
+# cgroupfs zurück und podman exec scheitert (crun: cgroup.procs Permission denied)
+as_user() { u=$1; shift; systemd-run -q --user -M "$u@" --pipe --wait "$@"; }
 # psql im Container von havora-postgres; $1 Rolle, $2 Passwortdatei, Rest SQL
 # shellcheck disable=SC2016 # Skript für sh -c im Container
 pg() {
 	role=$1 pwfile=$2
 	shift 2
-	uid=$(id -u hv-db)
-	{ cat "$pwfile"; echo; echo "$*"; } | runuser -u hv-db -- env "XDG_RUNTIME_DIR=/run/user/$uid" \
+	{ cat "$pwfile"; echo; echo "$*"; } | as_user hv-db \
 		podman exec -i havora-db-postgres sh -c 'IFS= read -r PGPASSWORD; export PGPASSWORD; exec psql -h 127.0.0.1 -U "$1" -d books -qAtX' sh "$role"
 }
-admin() { uid=$(id -u hv-db); runuser -u hv-db -- env "XDG_RUNTIME_DIR=/run/user/$uid" podman exec havora-db-postgres psql -U postgres -d books -qAtX -c "$1"; }
+admin() { as_user hv-db podman exec havora-db-postgres psql -U postgres -d books -qAtX -c "$1"; }
 healthy() {
-	uid=$(id -u hv-books)
-	runuser -u hv-books -- env "XDG_RUNTIME_DIR=/run/user/$uid" podman inspect -f '{{.State.Health.Status}}' havora-books-haben | grep -qx healthy
+	as_user hv-books podman inspect -f '{{.State.Health.Status}}' havora-books-haben | grep -qx healthy
 }
 wait_healthy() { for _ in $(seq 60); do healthy && return 0; sleep 10; done; return 1; }
 case $1 in
