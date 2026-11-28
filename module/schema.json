@@ -17,6 +17,7 @@
       "description": "Buchhaltung havora-books auf Basis von Haben unter books.<domain.primary> (übersteuerbar mit domain.hostnames.books). TESTMODUL, nur havora-testing: Beta, keine echten Daten. Anmeldung nur per SSO über Authelia; die Rolle kommt aus genau einer der beiden AD-Gruppen.",
       "properties": {
         "access": {
+          "description": "Zugriff auf Haben über AD-Gruppen (Anmeldung per SSO); Rollen siehe Unterfelder",
           "type": "object",
           "additionalProperties": false,
           "default": {},
