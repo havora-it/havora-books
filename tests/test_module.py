@@ -88,6 +88,11 @@ def test_module_contract():
     assert META["databases"] == [{"name": "books", "runtime_account": True}]
     assert META["smtp"] == {"name": "Buchhaltung"}
     assert "havora-books-checkpoint.timer" in META["enable"]
+    # AD-Gruppen legt der Timer an (wie havora-meet), kein Handschritt mehr
+    assert "havora-books-groups.timer" in META["enable"]
+    files = {f["template"]: f for f in META["files"]}
+    assert files["groups.json.j2"]["dest"] == "/etc/havora/books-groups.json"
+    assert files["groups.json.j2"]["reload"] == ["havora-books-groups.timer"]
     assert {"books", "books/belege", "books/archiv"} == {d["name"] for d in META["datasets"]}
     # Kennzeichen für die Langzeit-Konfiguration von bashclub-zsync (erben die Kinder)
     assert META["datasets"][0]["properties"] == {"bashclub:zsync-longterm": "all"}
@@ -277,3 +282,8 @@ def test_systemd_units():
     assert "ExecStart=/usr/sbin/havora-books checkpoint run" in service
     assert "OnCalendar=hourly" in (ROOT / "debian/havora-books.havora-books-checkpoint.timer").read_text()
     assert "--no-enable --no-start" in (ROOT / "debian/rules").read_text()
+    groups = (ROOT / "debian/havora-books.havora-books-groups.service").read_text()
+    assert "ExecStart=/usr/sbin/havora-books groups --wait 600" in groups
+    assert "ConditionPathExists=/etc/havora/books-groups.json" in groups
+    assert "OnUnitActiveSec=1h" in (ROOT / "debian/havora-books.havora-books-groups.timer").read_text()
+    assert "--name=havora-books-groups --no-enable --no-start" in (ROOT / "debian/rules").read_text()

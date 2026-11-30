@@ -97,7 +97,11 @@ notices:
       Buchhaltung (Haben) ist ein Testmodul (nur havora-testing, Beta,
       Datenmodell noch nicht stabil). Keine echten Buchhaltungsdaten
       verwenden; nichts an ELSTER senden. Die AD-Gruppen aus books.access
-      müssen angelegt sein (samba-tool group add …)
+      (Standard havora-books-owners, havora-books-taxadvisors) legt
+      havora-books-groups.timer an; die Admins der Antwortdatei kommen
+      einmalig in die Inhaber-Gruppe. Weitere Inhaber bzw. die
+      Steuerberatung dort aufnehmen (SAMADCON oder samba-tool group
+      addmembers), nie in beide Gruppen
   # Aufbewahrung auf dem Replikationsziel kann havora nicht prüfen
   # (bashclub-zsync zieht vom Backupserver aus, dort ist sie eingestellt)
   - when: "true"
@@ -132,6 +136,14 @@ files:
   - template: books.json.j2
     dest: /etc/havora/books.json
     mode: "0600"
+  # AD-Gruppen aus books.access anlegen, falls sie fehlen
+  # (havora-books-groups.service als root, ausgelöst vom Timer; wie
+  # havora-meet). Neue Liste: Timer neu starten (nächster Lauf nach 1 min);
+  # den Dienst selbst nicht, er wartet ggf. auf Samba und hielte apply auf
+  - template: groups.json.j2
+    dest: /etc/havora/books-groups.json
+    reload: [havora-books-groups.timer]
+    restart: true
   # Adresse bei havora-proxy
   - template: proxy.caddy.j2
     dest: /etc/havora/proxy.d/books.caddy
@@ -143,3 +155,6 @@ enable:
   # Prüfwert stündlich lesen, prüfen und außer Haus geben; Dump der
   # Datenbank täglich (sbin/havora-books checkpoint run)
   - havora-books-checkpoint.timer
+  # AD-Gruppen: erster Lauf 1 min nach apply (Samba startet dort erst nach
+  # den Units), dann stündlich
+  - havora-books-groups.timer

@@ -1,0 +1,18 @@
+{#- AD-Gruppen für havora-books-groups.service (root, sbin/havora-books
+    groups): beide Gruppen aus books.access anlegen, falls sie fehlen;
+    Admins der Antwortdatei (users mit admin: true) einmalig in die
+    Inhaber-Gruppe, wie die Admin-Gruppe von havora-dms -#}
+{%- set access = config.books.access -%}
+{{ {
+  "comment": "Von havora verwaltet (Modul books) - nicht von Hand ändern. AD-Gruppen für havora-books-groups.service",
+  "groups": [
+    {"name": access.owner_group,
+     "description": "Havora Buchhaltung: Inhaber (alle Rechte; die erste Anmeldung richtet Haben ein)"},
+    {"name": access.tax_advisor_group,
+     "description": "Havora Buchhaltung: Lesezugang der Steuerberatung"}
+  ],
+  "members_group": access.owner_group,
+  "exclusive_group": access.tax_advisor_group,
+  "members": config.users | default([]) | selectattr('admin', 'defined') | selectattr('admin')
+             | map(attribute='username') | list
+} | tojson(indent=2) }}

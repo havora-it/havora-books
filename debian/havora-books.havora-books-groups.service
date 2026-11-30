@@ -1,0 +1,15 @@
+[Unit]
+Description=Havora Workspace: AD-Gruppen der Buchhaltung anlegen
+Documentation=https://code.bashclub.org/freehold-office/havora-books
+After=havora-unlock.service
+# Nur mit entsperrten Daten und eingerichtetem Modul
+ConditionPathIsMountPoint=/srv/hv/books
+ConditionPathExists=/etc/havora/books-groups.json
+
+[Service]
+Type=oneshot
+# Bei der ersten Einrichtung startet bzw. provisioniert Samba noch: warten
+ExecStart=/usr/sbin/havora-books groups --wait 600
+TimeoutStartSec=900
+# Vermerk, wen der Lauf schon aufgenommen hat (Admins aus der Antwortdatei):
+# /var/lib/havora-books/groups-state.json, Verzeichnis wie beim Prüfwert

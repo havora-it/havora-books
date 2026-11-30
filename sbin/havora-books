@@ -12,6 +12,14 @@
   havora-books checkpoint ack       gemeldete Abweichungen quittieren (nach
                                     Klärung); havora status meldet sie dann
                                     nicht mehr
+  havora-books groups [--wait <sek>]
+                                    AD-Gruppen aus books.access anlegen, falls
+                                    sie fehlen (havora-books-groups.service);
+                                    --wait: so lange auf den Samba-DC warten;
+                                    Admins der Antwortdatei kommen einmalig in
+                                    die Inhaber-Gruppe (nur hinzufügen, nie
+                                    entfernen; nicht, wer schon in der Gruppe
+                                    der Steuerberatung ist)
 
 Haben (ab 0.10) hält den Kopf der Kette in audit_chain (seq, hash) und je
 Eintrag row_hash in audit_log; haben_integrity_problems() rechnet die Kette
@@ -28,8 +36,9 @@ nichts fest auf einen Dienstleister verdrahtet):
 - mail_to: Mail an externe Adressen (wöchentlich bei Änderung, sofort bei
   einer Abweichung)
 
-Einstellungen: /etc/havora/books.json (havora apply). Zustand und Verlauf:
-/var/lib/havora-books/ (checkpoint.json, checkpoint.log).
+Einstellungen: /etc/havora/books.json bzw. /etc/havora/books-groups.json
+(havora apply). Zustand und Verlauf: /var/lib/havora-books/
+(checkpoint.json, checkpoint.log, groups-state.json).
 """
 import datetime
 import email.message
@@ -43,9 +52,13 @@ import socket
 import ssl
 import subprocess
 import sys
+import time
 import urllib.parse
 
 CONFIG = os.environ.get("HAVORA_BOOKS_CONFIG", "/etc/havora/books.json")
+GROUPS = os.environ.get("HAVORA_BOOKS_GROUPS", "/etc/havora/books-groups.json")
+# Host-Wrapper von havora-identity: samba-tool im Container des DC
+SAMBA_EXEC = os.environ.get("HAVORA_SAMBA_EXEC", "/usr/sbin/havora-samba-exec")
 STATE_DIR = os.environ.get("HAVORA_BOOKS_STATE", "/var/lib/havora-books")
 HOME = os.environ.get("HAVORA_HOME", "/srv/hv/books")
 DB_USER = "hv-db"
@@ -401,7 +414,114 @@ def ack():
     return 0
 
 
+# --- AD-Gruppen (wie havora-meet groups bzw. havora-dms sync) ---------------
+
+def samba(*args):
+    return subprocess.run([SAMBA_EXEC, "samba-tool", *args], capture_output=True, text=True, timeout=120,
+                          stdin=subprocess.DEVNULL)
+
+
+def members_of(group):
+    """Mitglieder (klein geschrieben) oder None, wenn die Abfrage scheitert."""
+    out = samba("group", "listmembers", group)
+    if out.returncode != 0:
+        return None
+    return {line.strip().lower() for line in out.stdout.splitlines() if line.strip()}
+
+
+def created_at(user):
+    """whenCreated des AD-Kontos, None, wenn es (noch) nicht existiert."""
+    out = samba("user", "show", user, "--attributes=whenCreated")
+    if out.returncode != 0:
+        return None
+    for line in out.stdout.splitlines():
+        if line.startswith("whenCreated:"):
+            return line.split(":", 1)[1].strip()
+    return ""
+
+
+def add_members(cfg, state_file):
+    """Admins der Antwortdatei einmalig in die Inhaber-Gruppe (wie havora-meet).
+
+    Je AD-Konto (Name und whenCreated) nur einmal: Nimmt ein Admin es
+    später heraus, bleibt es draußen. Entfernt wird nie. Wer schon in der
+    Gruppe der Steuerberatung ist, kommt nicht dazu (Haben weist Konten in
+    beiden Gruppen ab). Fehlt das AD-Konto noch, folgt die Aufnahme beim
+    nächsten Lauf.
+    """
+    group = cfg["members_group"]
+    try:
+        with open(state_file, encoding="utf-8") as f:
+            state = json.load(f)
+    except (FileNotFoundError, ValueError):
+        state = {}
+    done = set(state.get("answer_users_added", []))
+    present = members_of(group)
+    if present is None:
+        print(f"FEHLER Mitglieder von {group} nicht lesbar", file=sys.stderr)
+        return 1
+    exclusive = members_of(cfg["exclusive_group"]) if cfg.get("exclusive_group") else set()
+    if exclusive is None:
+        print(f"FEHLER Mitglieder von {cfg['exclusive_group']} nicht lesbar", file=sys.stderr)
+        return 1
+    added, rc = [], 0
+    for user in cfg.get("members", []):
+        when = created_at(user)
+        if when is None:
+            continue
+        subj = f"{user.lower()}|{when}"
+        if subj in done:
+            continue
+        if user.lower() not in present:
+            if user.lower() in exclusive:
+                print(f"{user} ist in {cfg['exclusive_group']}: nicht zusätzlich in {group} (Haben weist beide ab)")
+                done.add(subj)
+                continue
+            add = samba("group", "addmembers", group, user)
+            if add.returncode != 0:
+                print(f"FEHLER {user} in {group}: {(add.stderr or add.stdout).strip()[:300]}", file=sys.stderr)
+                rc = 1
+                continue
+            added.append(user)
+        done.add(subj)
+    state["answer_users_added"] = sorted(done)
+    os.makedirs(os.path.dirname(state_file), mode=0o750, exist_ok=True)
+    write_atomic(state_file, json.dumps(state, indent=2) + "\n", mode=0o600)
+    if added:
+        print(f"In {group} aufgenommen (einmalig; nimmt ein Admin sie heraus, bleiben sie draußen): "
+              f"{', '.join(added)}")
+    return rc
+
+
+def groups(wait=0, sleep=time.sleep):
+    """AD-Gruppen aus books-groups.json anlegen, falls sie fehlen; dann Admins in die Inhaber-Gruppe."""
+    with open(GROUPS, encoding="utf-8") as f:
+        cfg = json.load(f)
+    end = time.time() + wait
+    while samba("group", "list").returncode != 0:
+        if time.time() >= end:
+            print("FEHLER Samba-DC nicht bereit (samba-tool group list)", file=sys.stderr)
+            return 1
+        sleep(10)
+    created = []
+    for group in cfg["groups"]:
+        if samba("group", "show", group["name"]).returncode == 0:
+            continue
+        add = samba("group", "add", group["name"], f"--description={group['description']}")
+        if add.returncode != 0:
+            print(f"FEHLER Gruppe {group['name']}: {(add.stderr or add.stdout).strip()[:300]}", file=sys.stderr)
+            return 1
+        created.append(group["name"])
+    names = [g["name"] for g in cfg["groups"]]
+    print(f"Gruppen angelegt: {', '.join(created)}" if created else f"Gruppen vorhanden: {', '.join(names)}")
+    return add_members(cfg, os.path.join(STATE_DIR, "groups-state.json"))
+
+
 def main(argv):
+    if argv == ["groups"]:
+        return groups()
+    if len(argv) == 3 and argv[:2] == ["groups", "--wait"] and argv[2].isdigit():
+        return groups(int(argv[2]))
     if len(argv) >= 2 and argv[0] == "checkpoint":
         if argv[1] == "run" and len(argv) == 2:
             return run_checkpoint()

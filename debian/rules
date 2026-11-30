@@ -2,6 +2,7 @@
 %:
 	dh $@
 
-# Den Timer aktiviert havora apply (module.yaml: enable), nicht das Paket
+# Die Timer aktiviert havora apply (module.yaml: enable), nicht das Paket
 override_dh_installsystemd:
 	dh_installsystemd --name=havora-books-checkpoint --no-enable --no-start --no-stop-on-upgrade
+	dh_installsystemd --name=havora-books-groups --no-enable --no-start --no-stop-on-upgrade

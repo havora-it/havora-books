@@ -67,6 +67,25 @@ datasets)
 	test "$(zfs get -H -o value bashclub:zsync-longterm rpool/hv/books/belege)" = all
 	echo "OK"
 	;;
+gruppen)
+	# Ohne Handschritt (Testserver 2026-11-30): Timer legt beide Gruppen an,
+	# die Admins der Antwortdatei kommen einmalig in die Inhaber-Gruppe
+	systemctl is-enabled havora-books-groups.timer | grep -qx enabled
+	systemctl start havora-books-groups.service
+	for g in havora-books-owners havora-books-taxadvisors; do
+		samba-tool group show "$g" | grep -q '^description: Havora Buchhaltung: '
+	done
+	admins=$(python3 -c 'import yaml; print(" ".join(u["username"] for u in yaml.safe_load(open("/var/lib/havora/havora.yaml"))["users"] if u.get("admin")))')
+	test -n "$admins"
+	for a in $admins; do
+		samba-tool group listmembers havora-books-owners | grep -qix "$a"
+	done
+	test -z "$(samba-tool group listmembers havora-books-taxadvisors)"
+	# Erneut: nichts doppelt, Mitglied bleibt
+	systemctl start havora-books-groups.service
+	journalctl -u havora-books-groups.service -n 5 -o cat | grep -q 'Gruppen vorhanden'
+	echo "OK Gruppen angelegt, Inhaber: $admins"
+	;;
 status)
 	havora status --checkmk | grep 'Buchhaltung' | sed 's/^/OK /'
 	! havora status --checkmk | grep 'Buchhaltung' | grep -q '^2 '

@@ -1,3 +1,16 @@
+havora-books (0.3.0) unstable; urgency=medium
+
+  * AD-Gruppen ohne Handschritt (Testserver 2026-11-30: ohne die Gruppen
+    konnte sich niemand als Inhaber anmelden): havora-books-groups.timer
+    (root, 1 min nach apply, dann stündlich; wie havora-meet) legt
+    books.access.owner_group und tax_advisor_group an, falls sie fehlen
+    (havora-books groups, Beschreibung deutsch), und nimmt die Admins der
+    Antwortdatei (users mit admin: true) einmalig in die Inhaber-Gruppe
+    auf; nicht, wer schon in der Gruppe der Steuerberatung ist. Hinweis in
+    havora status entsprechend; VM-E2E ohne samba-tool group add.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Mon, 30 Nov 2026 10:00:00 +0100
+
 havora-books (0.2.1) unstable; urgency=medium
 
   * Schema: 1 Feld ohne description beschrieben (Feldreferenz im
