@@ -230,6 +230,45 @@ def test_retention_notice():
     assert notice["level"] == "info" and "replica_years" in notice["message"]
 
 
+def _resolve(cfg, path):
+    value = cfg
+    for part in path.split("."):
+        value = value[part]
+    return value
+
+
+def test_directory_groups():
+    """AD-Gruppen nur deklariert (ADR 0052), havora-identity legt sie an."""
+    groups = META["directory"]["groups"]
+    assert [g["name"] for g in groups] == [{"config": "books.access.owner_group"},
+                                           {"config": "books.access.tax_advisor_group"}]
+    assert [g["initial_members"] for g in groups] == ["admins", "none"]
+    cfg = config()
+    for g in groups:
+        assert g["kind"] == "access" and g["description"].startswith("Havora: ")
+        # Pfad existiert in der wirksamen Konfiguration (Vorgabe aus dem Schema)
+        assert isinstance(_resolve(cfg, g["name"]["config"]), str)
+    # Authelia lässt genau diese Gruppen herein
+    assert META["oidc_clients"][0]["allowed_groups"] == \
+        "[" + ", ".join("config." + g["name"]["config"] for g in groups) + "]"
+    # Kein Handschritt und kein eigener AD-Code mehr
+    text = (MODULE / "module.yaml").read_text() + (ROOT / "README.md").read_text()
+    assert "samba-tool group add" not in text
+    assert not list((ROOT / "debian").glob("*groups*"))
+
+
+@pytest.mark.parametrize("owner,tax,shown", [
+    ("havora-books-owners", "havora-books-taxadvisors", False),
+    ("buchhaltung", "Buchhaltung", True),
+])
+def test_same_group_notice(owner, tax, shown):
+    (notice,) = [n for n in META["notices"] if n["path"] == "books/access"]
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    cfg = config({"access": {"owner_group": owner, "tax_advisor_group": tax}})
+    assert env.compile_expression(notice["when"])(config=cfg) is shown
+    assert notice.get("level", "warning") == "warning"
+
+
 def checkpoint_status(tmp_path, state, cfg=None):
     (tmp_path / "state").mkdir(exist_ok=True)
     if state is not None:

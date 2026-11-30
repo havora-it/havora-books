@@ -62,11 +62,14 @@ Replikationsziel, Mail). Einen qualifizierten Zeitstempel (RFC 3161) gibt es noc
 
 ## Ausprobieren (Testserver mit havora-testing)
 
-1. AD-Gruppen anlegen und sich zuordnen (genau eine Gruppe je Konto):
-   `samba-tool group add havora-books-owners` und `samba-tool group addmembers havora-books-owners <konto>`
-   (bzw. über SAMADCON).
-2. `apt install havora-books` (zieht havora-core ≥ 0.140.0 und havora-postgres ≥ 0.7.0 aus havora-testing).
-3. `havora module enable books` (legt Nutzer, Datasets, Datenbank, OIDC-Client und Caddy-Block an).
+1. `apt install havora-books` (zieht havora-core ≥ 0.165.0, havora-identity ≥ 0.55.0 und
+   havora-postgres ≥ 0.7.0 aus havora-testing).
+2. `havora module enable books` (legt Nutzer, Datasets, Datenbank, OIDC-Client und Caddy-Block an).
+3. Die AD-Gruppen aus `books.access` (Standard `havora-books-owners`, `havora-books-taxadvisors`)
+   deklariert das Modul unter `directory` in `module.yaml` (ADR 0052); havora-identity legt sie
+   beim apply in `OU=Groups,OU=Havora` an. Die Admins der Antwortdatei (`users` mit `admin: true`)
+   kommen einmalig in die Inhaber-Gruppe. Weitere Inhaber bzw. die Steuerberatung per SAMADCON
+   aufnehmen, genau eine Gruppe je Konto (wer in beiden ist, wird abgewiesen).
 4. `havora status` zeigt „Havora Buchhaltung“. Aufruf `https://books.<domain>` über WireGuard bzw.
    im LAN; „Mit Havora-Anmeldung einrichten“. Die erste Anmeldung eines Inhabers richtet Haben ein.
 5. Öffentlich (optional): `havora exposure set books.web public`.
