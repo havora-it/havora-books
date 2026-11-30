@@ -16,17 +16,17 @@ dpkg-buildpackage -us -uc -b >/dev/null
 lintian --fail-on error,warning ../havora-books_*.deb
 # Nur havora-testing: das Feld muss im Binärpaket stehen (freehold-ci publish)
 test "$(dpkg-deb -f ../havora-books_*.deb Havora-Channel)" = testing
-# Platzhalter für havora-core, havora-host, havora-postgres (eigene Repos)
-# und podman (der Installationstest startet keinen Container). Version ist
-# die Mindestversion aus debian/control
-for p in havora-core havora-host havora-postgres podman; do
+# Platzhalter für havora-core, havora-host, havora-identity, havora-postgres
+# (eigene Repos) und podman (der Installationstest startet keinen
+# Container). Version ist die Mindestversion aus debian/control
+for p in havora-core havora-host havora-identity havora-postgres podman; do
 	v=$(sed -n "s/.*$p (>= \([^)]*\)).*/\1/p" debian/control | head -n1)
 	mkdir -p /tmp/$p/DEBIAN
 	printf "Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: Test <test@example.org>\nDescription: Platzhalter\n" $p "${v:-0.0.0}" > /tmp/$p/DEBIAN/control
 	dpkg-deb -b /tmp/$p /tmp/$p.deb >/dev/null
 done
 DEBIAN_FRONTEND=noninteractive apt-get install -qq -y /tmp/havora-core.deb /tmp/havora-host.deb \
-	/tmp/havora-postgres.deb /tmp/podman.deb >/dev/null
+	/tmp/havora-identity.deb /tmp/havora-postgres.deb /tmp/podman.deb >/dev/null
 DEBIAN_FRONTEND=noninteractive apt-get install -qq -y ../havora-books_*.deb >/dev/null
 for f in module.yaml schema.json quadlet/havora-books-haben.container templates/haben.env.j2 \
 	templates/proxy.caddy.j2; do

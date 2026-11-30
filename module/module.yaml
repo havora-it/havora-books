@@ -43,6 +43,22 @@ datasets:
 # identity: Authelia (SSO), AD-Gruppen; proxy: books.<domain>; db:
 # PostgreSQL (havora-postgres)
 requires: [host, identity, proxy, db]
+# AD-Gruppen (ADR 0052, havora-core >= 0.165.0): legt havora-identity an
+# (Zugangsgruppen in OU=Groups,OU=Havora, Kennzeichen havora:books), kein
+# eigener AD-Code und kein Handschritt mehr. Die Admins der Antwortdatei
+# (users[].admin) kommen einmalig in die Inhaber-Gruppe, sonst könnte sich
+# niemand anmelden und Haben einrichten; die Steuerberatung trägt der
+# Kunde selbst ein. Gelöscht wird nie, auch nicht bei purge
+directory:
+  groups:
+    - name: {config: books.access.owner_group}
+      kind: access
+      description: "Havora: Inhaber in der Buchhaltung (havora-books)"
+      initial_members: admins
+    - name: {config: books.access.tax_advisor_group}
+      kind: access
+      description: "Havora: Steuerberatung, nur lesen (havora-books)"
+      initial_members: none
 oidc_clients:
   # Secret oidc_books; Callback von Better Auth (genericOAuth, Anbieter oidc)
   - id: books
@@ -97,7 +113,17 @@ notices:
       Buchhaltung (Haben) ist ein Testmodul (nur havora-testing, Beta,
       Datenmodell noch nicht stabil). Keine echten Buchhaltungsdaten
       verwenden; nichts an ELSTER senden. Die AD-Gruppen aus books.access
-      müssen angelegt sein (samba-tool group add …)
+      legt havora-identity an (OU=Groups,OU=Havora); die Admins der
+      Antwortdatei kommen einmalig in die Inhaber-Gruppe. Weitere Inhaber
+      bzw. die Steuerberatung per SAMADCON aufnehmen, nie in beide Gruppen
+  # Inhaber und Steuerberatung müssen verschiedene Gruppen sein, sonst
+  # weist Haben jedes Mitglied ab (Regel nur dieses Moduls, ADR 0052)
+  - when: "config.books.access.owner_group | lower == config.books.access.tax_advisor_group | lower"
+    path: books/access
+    message: >-
+      books.access.owner_group und tax_advisor_group nennen dieselbe
+      AD-Gruppe: Haben weist jedes Konto ab, das in beiden Gruppen ist.
+      Zwei verschiedene Gruppen eintragen
   # Aufbewahrung auf dem Replikationsziel kann havora nicht prüfen
   # (bashclub-zsync zieht vom Backupserver aus, dort ist sie eingestellt)
   - when: "true"

@@ -1,3 +1,16 @@
+havora-books (0.3.0) unstable; urgency=medium
+
+  * AD-Gruppen ohne Handschritt (ADR 0052): books.access.owner_group und
+    tax_advisor_group stehen unter directory in module.yaml; havora-identity
+    legt sie in OU=Groups,OU=Havora an (Kennzeichen havora:books). Die
+    Admins der Antwortdatei kommen einmalig in die Inhaber-Gruppe, die
+    Steuerberatung bleibt leer. Kein samba-tool group add mehr im Hinweis.
+  * Warnung, wenn Inhaber- und Steuerberatungsgruppe gleich heißen (Haben
+    wiese dann jedes Mitglied ab).
+  * Depends: havora-core (>= 0.165.0), havora-identity (>= 0.55.0).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Mon, 30 Nov 2026 13:23:56 +0100
+
 havora-books (0.2.1) unstable; urgency=medium
 
   * Schema: 1 Feld ohne description beschrieben (Feldreferenz im

@@ -67,6 +67,21 @@ datasets)
 	test "$(zfs get -H -o value bashclub:zsync-longterm rpool/hv/books/belege)" = all
 	echo "OK"
 	;;
+gruppen)
+	# Ohne Handschritt (ADR 0052): havora-identity legt die Gruppen aus
+	# directory in OU=Groups,OU=Havora an (bzw. CN=Users vor dem Umzug),
+	# die Admins der Antwortdatei kommen einmalig in die Inhaber-Gruppe
+	for g in havora-books-owners havora-books-taxadvisors; do
+		samba-tool group show "$g" --attributes=adminDescription | grep -qx 'adminDescription: havora:books'
+	done
+	admins=$(python3 -c 'import yaml; print(" ".join(u["username"] for u in yaml.safe_load(open("/var/lib/havora/havora.yaml"))["users"] if u.get("admin")))')
+	test -n "$admins"
+	for a in $admins; do
+		samba-tool group listmembers havora-books-owners | grep -qix "$a"
+	done
+	test -z "$(samba-tool group listmembers havora-books-taxadvisors)"
+	echo "OK Gruppen angelegt, Inhaber: $admins"
+	;;
 status)
 	havora status --checkmk | grep 'Buchhaltung' | sed 's/^/OK /'
 	! havora status --checkmk | grep 'Buchhaltung' | grep -q '^2 '
