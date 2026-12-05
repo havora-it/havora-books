@@ -89,7 +89,8 @@ def test_replication_off_and_mail_without_route(world):
     done = cli(world, "checkpoint", "run", cfg=cfg)
     assert done.returncode == 0
     assert not (world / "home/archiv/pruefwert.log").exists()
-    assert "kein Mailweg" in state(world)["errors"]["mail"]
+    # Mail aus (Entscheidung 2026-12-05): kein Fehler, eigener Zustand
+    assert "mail" not in state(world)["errors"] and state(world)["mail_off"] is True
 
 
 def test_database_failure(world):
