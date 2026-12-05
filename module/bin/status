@@ -85,7 +85,9 @@ def checkpoint(now=None):
     checkpoint_cfg = cfg.get("checkpoint") or {}
     if checkpoint_cfg.get("replication"):
         targets.append("Replikat")
-    if checkpoint_cfg.get("mail_to"):
+    if checkpoint_cfg.get("mail_to") and state.get("mail_off"):
+        targets.append("Mail aus (weder havora-mail noch Smarthost, books.checkpoint.mail_to ohne Wirkung)")
+    elif checkpoint_cfg.get("mail_to"):
         targets.append("Mail an " + ", ".join(checkpoint_cfg["mail_to"]))
     text = f"{value}; Ziele: {', '.join(['Monitoring'] + targets)}"
     if age >= CRIT_HOURS:

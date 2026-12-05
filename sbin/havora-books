@@ -334,7 +334,12 @@ def run_checkpoint():
                     state["replication"] = {"at": state["last_run"], "file": replica_log}
                 except OSError as e:
                     errors["replication"] = f"{replica_log}: {e}"
-        if cfg["checkpoint"]["mail_to"] and current:
+        if cfg["checkpoint"]["mail_to"] and current and not cfg.get("smtp"):
+            # Mail aus (weder havora-mail noch Smarthost, Entscheidung 2026-12-05):
+            # kein Fehler; Monitoring und Replikat bleiben die Ziele
+            state["mail_off"] = True
+        elif cfg["checkpoint"]["mail_to"] and current:
+            state.pop("mail_off", None)
             mailed = state.get("mail") or {}
             due = (not mailed.get("seq") or (mailed["seq"], mailed["hash"]) != (current["seq"], current["hash"]))
             last = parse_time(mailed.get("at"))

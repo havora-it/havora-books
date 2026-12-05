@@ -106,6 +106,13 @@ exposure:
       de: Buchhaltung nur im Büro bzw. über VPN; die Steuerberatung braucht einen VPN-Zugang.
       en: Accounting only in the office or via VPN; the tax advisor needs VPN access.
 notices:
+  # Mail aus (Entscheidung 2026-12-05): Prüfwert nicht per Mail, kein Fehler
+  - when: "config.books.checkpoint.mail_to and smtp() is none"
+    path: books/checkpoint/mail_to
+    message: >-
+      Mail aus (weder havora-mail noch Smarthost): Der Prüfwert geht nicht
+      an books.checkpoint.mail_to, nur an Monitoring und Replikat. Relay im
+      Abschnitt smtp eintragen oder havora-mail aktivieren
   - when: "true"
     level: info
     path: books

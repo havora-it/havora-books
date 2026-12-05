@@ -225,6 +225,11 @@ def test_books_json():
             jsonschema.validate({"books": config(bad)["books"]}, SCHEMA)
 
 
+def test_mail_off_notice():
+    (notice,) = [n for n in META["notices"] if n["path"] == "books/checkpoint/mail_to"]
+    assert "smtp() is none" in notice["when"] and "Mail aus" in notice["message"]
+
+
 def test_retention_notice():
     (notice,) = [n for n in META["notices"] if n["path"] == "books/retention/replica_years"]
     assert notice["level"] == "info" and "replica_years" in notice["message"]
@@ -303,6 +308,8 @@ def test_checkpoint_status(tmp_path):
     assert "Ziele: Monitoring, Replikat" in out
     hidden = checkpoint_status(tmp_path, ok, {"checkpoint": {"monitoring": False, "mail_to": ["a@b.de"]}})
     assert HASH not in hidden and "Mail an a@b.de" in hidden
+    off = checkpoint_status(tmp_path, dict(ok, mail_off=True), {"checkpoint": {"mail_to": ["a@b.de"]}})
+    assert off.startswith("0 ") and "Mail aus" in off and "Mail an a@b.de" not in off
     assert checkpoint_status(tmp_path, dict(ok, last_ok=_ago(5))).startswith("1 ")
     assert checkpoint_status(tmp_path, dict(ok, last_ok=_ago(30))).startswith("2 ")
     assert checkpoint_status(tmp_path, dict(ok, errors={"mail": "kaputt"})).startswith("1 ")
