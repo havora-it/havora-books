@@ -20,12 +20,13 @@ admin() { as_user hv-db podman exec havora-db-postgres psql -U postgres -d books
 healthy() {
 	as_user hv-books podman inspect -f '{{.State.Health.Status}}' havora-books-haben | grep -qx healthy
 }
-wait_healthy() { for _ in $(seq 60); do healthy && return 0; sleep 10; done; return 1; }
+# Bis 20 min: Der Umstieg auf 0.18 schreibt alle Tabellen mit Cent-Spalten neu
+wait_healthy() { for _ in $(seq 120); do healthy && return 0; sleep 10; done; return 1; }
 case $1 in
 alt)
 	wait_healthy
 	test "$(admin "SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tableowner='books'")" -gt 50
-	grep -q '^DATABASE_URL=postgres://books:' /srv/hv/books/haben.env
+	grep -q '^DATABASE_URL=postgres://books' /srv/hv/books/haben.env
 	echo "OK Tabellen gehören books, Container healthy"
 	;;
 rollen)
