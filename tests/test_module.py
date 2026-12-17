@@ -149,7 +149,7 @@ def test_quadlet_rules():
     q.optionxform = str
     q.read_string(text)
     c, s = q["Container"], q["Service"]
-    assert c["Image"] == "registry.havora-it.de/havora-books/haben:0.11"
+    assert c["Image"] == "registry.havora-it.de/havora-books/haben:0.18"
     assert c["PublishPort"].startswith("127.0.0.1:8235:")
     assert c["Notify"] == "healthy" and c["HealthOnFailure"] == "kill"
     assert c["HealthCmd"] and c["ReadOnly"] == "true" and c["DropCapability"] == "all"

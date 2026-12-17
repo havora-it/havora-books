@@ -1,5 +1,5 @@
 #!/bin/sh
-# VM-E2E havora-books: Umstieg 0.1.1 (aus havora-testing; 0.1.0 wird nie healthy) -> gebautes Paket
+# VM-E2E havora-books: Umstieg vom Stand in havora-testing (FROM, Standard 0.3.2) -> gebautes Paket
 # (getrennte Rollen, Prüfwert, Archiv). Als root auf dem Proxmox-Host.
 #
 # Grundlage ist das Minimal-Szenario aus freehold-vm (proxmox/run-minimal.sh

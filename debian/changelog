@@ -1,3 +1,20 @@
+havora-books (0.4.0) unstable; urgency=medium
+
+  * Haben auf die Linie 0.18 (0.18.0, freehold-images #87; Repo jetzt
+    github.com/Speicherstadt/haben). Changelog 0.12–0.18 geprüft: keine
+    genutzte Umgebungsvariable geändert, Rollentrennung und Rechtevergabe
+    unverändert, keine Migration braucht Superuser. Nicht umkehrbar u. a.
+    0451/0452 (ESt-Angaben gelöscht) und 0453 (Cent-Spalten auf bigint,
+    schreibt alle Tabellen neu). Prüfwert (audit_chain, audit_log,
+    haben_integrity_problems art kette) bleibt kompatibel; der Umstieg
+    hängt viele system:migration-Einträge an die Kette (neuer Kopf).
+  * Quadlet: FinTS aus (leere /app/fints-produkt-id, Vorgabe von Upstream
+    für Betreiber für Dritte), MemoryHigh/MemoryMax 1024M/1280M (PDF-
+    Prozess ab 0.18), HealthStartPeriod 600 s und TimeoutStartSec 1800 s
+    für die Migrationen beim Umstieg.
+
+ -- Thorsten Spille <thorsten@spille-it.de>  Thu, 17 Dec 2026 15:09:46 +0100
+
 havora-books (0.3.2) unstable; urgency=medium
 
   * Paket: Maintainer-Adresse in debian/control auf die Adresse von Spille
