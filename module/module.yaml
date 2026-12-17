@@ -1,5 +1,5 @@
 # Buchhaltung (Paket havora-books) auf Basis von Haben
-# (github.com/firsttris/haben, AGPL-3.0): Rechnungen mit E-Rechnung
+# (github.com/Speicherstadt/haben, AGPL-3.0): Rechnungen mit E-Rechnung
 # (ZUGFeRD/XRechnung), Belege, Bankabgleich, doppelte Buchführung, EÜR,
 # UStVA und DATEV-Export. Rootless im Container havora-books-haben des
 # Dienstnutzers hv-books.

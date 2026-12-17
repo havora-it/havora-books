@@ -14,7 +14,7 @@ check "apt install havora-books (neu)" sut "$install /root/e2e/books/*.deb"
 check "havora apply" sut "havora apply"
 check "Idempotenz" idempotent
 check "Rollen: books_runtime ohne Eigentum, haben.env mit beiden Adressen" bc rollen
-check "Container healthy, Image-Linie 0.11, Status Buchhaltung OK" bc laeuft
+check "Container healthy, Image-Linie 0.18, Status Buchhaltung OK" bc laeuft
 check "Laufzeitrolle: DISABLE TRIGGER, CREATE, TEMP abgewiesen" bc sperren
 check "Prüfwert: Timer aktiv, Lauf, Datei im Archiv, Dump, Status OK" bc pruefwert
 check "verify des aufgezeichneten Werts" bc verify

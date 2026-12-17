@@ -39,9 +39,9 @@ rollen)
 	;;
 laeuft)
 	wait_healthy
-	grep -q 'havora-books/haben:0.11' /etc/containers/systemd/users/"$(id -u hv-books)"/havora-books-haben.container
+	grep -q 'havora-books/haben:0.18' /etc/containers/systemd/users/"$(id -u hv-books)"/havora-books-haben.container
 	havora status --checkmk | grep -q '^0 "Havora Buchhaltung" '
-	echo "OK healthy mit 0.11"
+	echo "OK healthy mit 0.18"
 	;;
 sperren)
 	for q in "ALTER TABLE invoices DISABLE TRIGGER USER" "CREATE TABLE x (i int)" "CREATE TEMP TABLE y (i int)"; do

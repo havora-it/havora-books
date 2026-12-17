@@ -12,7 +12,7 @@ After=network-online.target
 ConditionPathIsMountPoint=%h/belege
 
 [Container]
-Image=registry.havora-it.de/havora-books/haben:0.11
+Image=registry.havora-it.de/havora-books/haben:0.18
 ContainerName=havora-books-haben
 # PostgreSQL und Authelia (SSO) erreicht der Container über 127.0.0.1 des
 # Hosts: 169.254.1.3 (pasta), dort leitet nftables 443 auf Caddy um
@@ -30,8 +30,12 @@ Volume=%h/eric-log:/var/lib/haben/eric-log
 # Zertifikate des Hosts (ca-certificates aus Debian, eigene Wurzeln unter
 # /usr/local/share/ca-certificates) für Authelia
 Volume=/etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
+# FinTS aus (ab Haben 0.18 bringt das Image eine FinTS-Produkt-ID mit;
+# Upstream verlangt von Betreibern für Dritte, FinTS abzuschalten, sonst
+# wäre eine BaFin-Registrierung nötig): leere Datei statt der ID
+Volume=/dev/null:/app/fints-produkt-id:ro
 EnvironmentFile=%h/haben.env
-# Geprüft (0.6.5 lokal, 0.11.0 auf pvebuild): läuft read-only, ohne Capabilities, als root des
+# Geprüft (0.6.5 lokal, 0.11.0 auf pvebuild, 0.18.0 im Kurztest von freehold-images): läuft read-only, ohne Capabilities, als root des
 # Containers
 ReadOnly=true
 NoNewPrivileges=true
@@ -45,8 +49,9 @@ LogOpt=tag=haben
 HealthCmd=bun -e 'fetch("http://127.0.0.1:3000/login").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'
 HealthInterval=30s
 HealthTimeout=10s
-# Erster Start: Image und 190 Migrationen (lokal ~10 s)
-HealthStartPeriod=180s
+# Erster Start: Image und rund 450 Migrationen; der Umstieg 0.11 → 0.18
+# schreibt alle Tabellen mit Cent-Spalten neu (bigint, Migration 0453)
+HealthStartPeriod=600s
 HealthRetries=3
 Notify=healthy
 HealthOnFailure=kill
@@ -57,11 +62,12 @@ AutoUpdate=registry
 ExecStartPre=mkdir -p %h/eric %h/eric-log
 Restart=on-failure
 RestartSec=10s
-TimeoutStartSec=600
+TimeoutStartSec=1800
 # Gemessen lokal (0.6.5): ~170–200 MB im Leerlauf; PDF-Erzeugung (Typst)
-# und Importe brauchen mehr
-MemoryHigh=640M
-MemoryMax=768M
+# und Importe brauchen mehr; ab 0.18 liest ein zweiter Prozess PDFs (bis
+# 512 MiB, endet nach einer Minute ohne Auftrag)
+MemoryHigh=1024M
+MemoryMax=1280M
 
 [Install]
 WantedBy=default.target

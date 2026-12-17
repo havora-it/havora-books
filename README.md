@@ -1,11 +1,11 @@
 # havora-books – Buchhaltung (Haben), Testmodul
 
 Modul `books` für Havora Workspace: Buchhaltung auf Basis von
-[Haben](https://github.com/firsttris/haben) (AGPL-3.0). Haben bietet Rechnungen mit E-Rechnung
+[Haben](https://github.com/Speicherstadt/haben) (AGPL-3.0). Haben bietet Rechnungen mit E-Rechnung
 (ZUGFeRD, XRechnung), Belege, Bankabgleich (CSV, CAMT), doppelte Buchführung, EÜR, UStVA und
 DATEV-Export.
 
-> **Nur havora-testing.** Haben ist Beta (0.11), das Datenmodell ist nicht stabil und die
+> **Nur havora-testing.** Haben ist Beta (0.18), das Datenmodell ist nicht stabil und die
 > Steuerlogik ist nicht unabhängig geprüft. Das Modul wird vorerst nicht released
 > (Thorsten, 2026-11-10). Keine echten Buchhaltungsdaten, nichts an ELSTER senden.
 
@@ -24,7 +24,7 @@ DATEV-Export.
 | Teil | Inhalt |
 |---|---|
 | Dienstnutzer | `hv-books`, Datasets `books` (Home), `books/belege` (recordsize 1M) und `books/archiv` (Prüfwerte, Dump der Datenbank) |
-| Container | `havora-books-haben` (Image `registry.havora-it.de/havora-books/haben:0.11`), rootless, read-only, ohne Capabilities, Healthcheck mit `Notify=healthy`, `HealthOnFailure=kill`, `MemoryHigh=640M`/`MemoryMax=768M` |
+| Container | `havora-books-haben` (Image `registry.havora-it.de/havora-books/haben:0.18`), rootless, read-only, ohne Capabilities, FinTS aus (leere `/app/fints-produkt-id`), Healthcheck mit `Notify=healthy`, `HealthOnFailure=kill`, `MemoryHigh=1024M`/`MemoryMax=1280M` |
 | Datenbank | `books` im gemeinsamen PostgreSQL (havora-postgres) über 169.254.1.3, getrennte Rollen (ab 0.2.0): `books_runtime` für den Server (`DATABASE_URL`, kein Eigentum, keine Mitgliedschaft, nur CONNECT; Tabellenrechte vergibt Haben nach der Migration), `books` als Eigentümerin nur für Migrationen (`MIGRATION_DATABASE_URL`). Der Server kann die Sperr-Trigger damit nicht per `ALTER TABLE … DISABLE TRIGGER` abschalten |
 | Anmeldung | nur SSO (`OIDC_ONLY=true`) über Authelia, Client `books`. Rolle aus genau einer AD-Gruppe: `books.access.owner_group` (Inhaber, Standard `havora-books-owners`) bzw. `books.access.tax_advisor_group` (Steuerberatung, lesend, Standard `havora-books-taxadvisors`) |
 | Caddy | `books.<domain>` → `127.0.0.1:8235`. Haben (Nitro node-server) kann keinen Unix-Socket, daher TCP (Ausnahme nach ADR 0037) |
